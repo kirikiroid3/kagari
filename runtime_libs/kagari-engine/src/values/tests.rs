@@ -2,7 +2,8 @@
 
 use kagari_vm::{AdtTy, Program, Vm};
 
-use super::{STD_ADTS, StdTy, StdTypes};
+use super::{STD_ADTS, StdTy, StdTypes, decode_audio_fade};
+use crate::audio::FadeCurve;
 use crate::test_support::{STD_TYPES, compile};
 
 /// `STD_ADTS` matches the std declarations as a compiled program interns them.
@@ -54,4 +55,24 @@ fn std_types_resolve_to_module_types() {
         Ok(Some(kagari_vm::Value::Int(3)))
     ));
     assert!(matches!(std.option(&std.none()), Ok(None)));
+}
+
+#[test]
+fn audio_fades_decode_with_and_without_a_curve() {
+    use kagari_vm::Value;
+    let program = Program::load(&compile(STD_TYPES)).unwrap();
+    let mut vm = Vm::new(program);
+    let std = StdTypes::resolve(vm.types_mut());
+    let curve = |curve: Option<u32>| {
+        let ms = |n| std.make(StdTy::Duration, 0, vec![Value::Int(n)]);
+        let mut fields = vec![ms(1), ms(2), Value::Bool(true)];
+        fields.extend(curve.map(|variant| std.unit(StdTy::FadeCurve, variant)));
+        decode_audio_fade(&std, &std.make(StdTy::AudioFade, 0, fields)).map(|fade| fade.curve)
+    };
+    assert_eq!(curve(Some(0)).unwrap(), FadeCurve::ConstantPower);
+    assert_eq!(curve(Some(1)).unwrap(), FadeCurve::ConstantGain);
+    assert_eq!(curve(Some(2)).unwrap(), FadeCurve::Exponential);
+    assert!(curve(Some(3)).is_err());
+    // A game built before `AudioFade` had a curve.
+    assert_eq!(curve(None).unwrap(), FadeCurve::Exponential);
 }

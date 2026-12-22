@@ -17,6 +17,7 @@ mod cli;
 mod console;
 mod debug;
 mod exit;
+mod fade;
 mod game;
 mod gpu;
 mod headless;

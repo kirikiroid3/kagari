@@ -60,7 +60,7 @@ pub use crate::screen::anim::{
     shake,
     quake,
 };
-pub use crate::screen::audio::{looped, sound, crossfade};
+pub use crate::screen::audio::{looped, sound, crossfade, FadeCurve};
 pub use crate::stage::{Character, character};
 pub use crate::narrative::{
     Text,

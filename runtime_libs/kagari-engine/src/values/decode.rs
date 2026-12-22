@@ -9,6 +9,7 @@ use kagari_vm::{AssetId, Decimal, Program, StaticId, Trap, TrapKind, TypeTable, 
 
 use super::shader_args::arg_value;
 use super::{StdTy, StdTypes, host_trap, tag_name};
+use crate::audio::{Fade, FadeCurve};
 
 /// `kagari_shader::MAX_ARGS_BYTES` as a length.
 pub(crate) const MAX_ARGS_BYTES: usize = kagari_shader::MAX_ARGS_BYTES as usize;
@@ -57,10 +58,37 @@ unit_enum!(VAlign {
 unit_enum!(
     /// The 31 named easings of `std::screen::anim::Easing`, in declaration order.
     NamedEasing {
-        Linear, InQuad, OutQuad, InOutQuad, InCubic, OutCubic, InOutCubic, InQuart, OutQuart,
-        InOutQuart, InQuint, OutQuint, InOutQuint, InSine, OutSine, InOutSine, InExpo, OutExpo,
-        InOutExpo, InCirc, OutCirc, InOutCirc, InBack, OutBack, InOutBack, InElastic,
-        OutElastic, InOutElastic, InBounce, OutBounce, InOutBounce,
+        Linear,
+        InQuad,
+        OutQuad,
+        InOutQuad,
+        InCubic,
+        OutCubic,
+        InOutCubic,
+        InQuart,
+        OutQuart,
+        InOutQuart,
+        InQuint,
+        OutQuint,
+        InOutQuint,
+        InSine,
+        OutSine,
+        InOutSine,
+        InExpo,
+        OutExpo,
+        InOutExpo,
+        InCirc,
+        OutCirc,
+        InOutCirc,
+        InBack,
+        OutBack,
+        InOutBack,
+        InElastic,
+        OutElastic,
+        InOutElastic,
+        InBounce,
+        OutBounce,
+        InOutBounce,
     }
 );
 
@@ -156,6 +184,23 @@ pub(crate) struct AudioFade {
     pub fade_out_ms: u32,
     pub fade_in_ms: u32,
     pub overlap: bool,
+    pub curve: FadeCurve,
+}
+
+impl AudioFade {
+    pub fn fade_out(self) -> Fade {
+        Fade {
+            ms: self.fade_out_ms,
+            curve: self.curve,
+        }
+    }
+
+    pub fn fade_in(self) -> Fade {
+        Fade {
+            ms: self.fade_in_ms,
+            curve: self.curve,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -725,6 +770,11 @@ pub(crate) fn decode_audio_fade(std: &StdTypes, v: &Value) -> Result<AudioFade, 
         fade_out_ms: decode_duration_ms(std, field(f, 0, "AudioFade")?)?,
         fade_in_ms: decode_duration_ms(std, field(f, 1, "AudioFade")?)?,
         overlap: decode_bool(field(f, 2, "AudioFade")?)?,
+        curve: match f.get(3) {
+            Some(curve) => unit_variant(std, curve, StdTy::FadeCurve, FadeCurve::from_index)?,
+            // A game built before `AudioFade` had a curve.
+            None => FadeCurve::Exponential,
+        },
     })
 }
 

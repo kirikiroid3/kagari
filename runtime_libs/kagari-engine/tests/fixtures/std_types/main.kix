@@ -123,7 +123,11 @@ fn shot() -> Screen {
     screen
         .music()
         .change(std::screen::audio::looped(A_SND))
-        .apply_animation(std::screen::audio::crossfade(ms(300)));
+        .apply_animation(
+            std::screen::audio::crossfade(ms(300)).curve(
+                std::screen::audio::FadeCurve::ConstantPower,
+            ),
+        );
     screen.play(std::screen::audio::sound(A_SND).delay(ms(10)));
     screen
 }
@@ -196,6 +200,7 @@ fn probe() {
     keep(std::screen::audio::looped(A_SND));
     keep(std::screen::audio::sound(A_SND));
     keep(std::screen::audio::crossfade(ms(1)));
+    keep(std::screen::audio::FadeCurve::ConstantGain);
     keep(std::narrative::text::Mark(1));
     keep(std::narrative::text::Weight::Bold);
     keep(std::narrative::text::Emphasis::Dots);

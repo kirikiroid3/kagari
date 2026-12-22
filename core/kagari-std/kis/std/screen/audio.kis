@@ -63,18 +63,43 @@ pub struct AudioFade {
     pub fade_in: Duration,
     /// Whether the fades run at the same time or one after the other.
     pub overlap: bool,
+    /// How the volume moves during both fades.
+    pub curve: FadeCurve,
 }
-/// Both fades over `duration`, at the same time.
+/// Both fades over `duration`, at the same time, with `FadeCurve::ConstantPower`.
 pub const fn crossfade(duration: Duration) -> AudioFade {
-    AudioFade { fade_out: duration, fade_in: duration, overlap: true }
+    AudioFade {
+        fade_out: duration,
+        fade_in: duration,
+        overlap: true,
+        curve: FadeCurve::ConstantPower,
+    }
 }
-/// Fades out, then fades in.
+/// Fades out, then fades in, with `FadeCurve::Exponential`.
 pub const fn fade_out_in(fade_out: Duration, fade_in: Duration) -> AudioFade {
-    AudioFade { fade_out, fade_in, overlap: false }
+    AudioFade { fade_out, fade_in, overlap: false, curve: FadeCurve::Exponential }
 }
 /// Switches at once.
 pub const fn switch() -> AudioFade {
-    AudioFade { fade_out: ZERO, fade_in: ZERO, overlap: false }
+    AudioFade { fade_out: ZERO, fade_in: ZERO, overlap: false, curve: FadeCurve::Exponential }
+}
+impl AudioFade {
+    /// This fade with `curve`.
+    pub const fn curve(mut self, curve: FadeCurve) -> AudioFade {
+        self.curve = curve;
+        self
+    }
+}
+
+/// How the volume moves during a fade; a fade-out is the fade-in backwards.
+pub enum FadeCurve {
+    /// A sine of the amplitude: a crossfade between different tracks stays equally loud.
+    ConstantPower,
+    /// Linear in amplitude: a crossfade between versions of one recording stays equally loud.
+    ConstantGain,
+    /// Linear in decibels, from -60 dB: even to the ear for one track, but a crossfade is nearly
+    /// silent halfway.
+    Exponential,
 }
 
 /// A channel that plays one looping track.

@@ -1,10 +1,9 @@
 //! The audio model: what plays on each game channel, one-shots, the voice and the system
-//! music, turned into [`AudioCommand`]s for the platform. Every gain and fade is linear in
-//! amplitude.
+//! music, turned into [`AudioCommand`]s for the platform. Every gain is linear amplitude.
 
 use kagari_vm::AssetId;
 
-use super::{AudioCommand, Bus};
+use super::{AudioCommand, Bus, Fade, FadeCurve};
 use crate::anim::decimal_f32;
 use crate::assets::AssetStore;
 use crate::screen::model::LogicalScreen;
@@ -79,8 +78,8 @@ impl Out {
         id
     }
 
-    fn stop(&mut self, id: u64, fade_out_ms: u32) {
-        self.commands.push(AudioCommand::Stop { id, fade_out_ms });
+    fn stop(&mut self, id: u64, fade_out: Fade) {
+        self.commands.push(AudioCommand::Stop { id, fade_out });
     }
 
     /// Starts `track` looping on `bus`; its id.
@@ -89,7 +88,7 @@ impl Out {
         track: &LoopSpec,
         bus: Bus,
         gain: f32,
-        fade_in_ms: u32,
+        fade_in: Fade,
         delay_ms: u32,
     ) -> u64 {
         let id = self.id();
@@ -101,7 +100,7 @@ impl Out {
             end_ms: None,
             loop_region: Some((track.loop_start_ms, track.loop_end_ms)),
             gain,
-            fade_in_ms,
+            fade_in,
             delay_ms,
         });
         self.heard.push(track.audio);
@@ -122,7 +121,7 @@ impl Out {
         }
         let old = playing.id.take();
         if let Some(old) = old {
-            self.stop(old, fade.fade_out_ms);
+            self.stop(old, fade.fade_out());
         }
         playing.track = track.cloned();
         if let Some(track) = track {
@@ -131,7 +130,7 @@ impl Out {
             } else {
                 fade.fade_out_ms
             };
-            playing.id = Some(self.play_loop(track, bus, gain, fade.fade_in_ms, delay));
+            playing.id = Some(self.play_loop(track, bus, gain, fade.fade_in(), delay));
         }
     }
 
@@ -145,7 +144,7 @@ impl Out {
             end_ms: s.end_ms,
             loop_region: None,
             gain: decimal_f32(s.volume),
-            fade_in_ms: 0,
+            fade_in: Fade::NONE,
             delay_ms: 0,
         });
         self.heard.push(s.audio);
@@ -164,6 +163,7 @@ const NO_FADE: AudioFade = AudioFade {
     fade_out_ms: 0,
     fade_in_ms: 0,
     overlap: false,
+    curve: FadeCurve::Exponential,
 };
 
 fn bus_gain(master: Volume, bus: Volume) -> f32 {
@@ -219,7 +219,7 @@ impl AudioModel {
         if let Some(game) = self.game.take() {
             let ids: Vec<u64> = game.ids().collect();
             for id in ids {
-                self.out.stop(id, 0);
+                self.out.stop(id, Fade::NONE);
             }
         }
     }
@@ -228,7 +228,7 @@ impl AudioModel {
     pub fn begin_game(&mut self) {
         self.stop_game();
         if let Some(id) = self.system.playing.id.take() {
-            self.out.stop(id, self.system.fade.fade_out_ms);
+            self.out.stop(id, self.system.fade.fade_out());
         }
         self.system.playing.track = None;
         self.game = Some(GameAudio::default());
@@ -242,7 +242,7 @@ impl AudioModel {
         {
             let id = self
                 .out
-                .play_loop(&track, Bus::Music, 1.0, self.system.fade.fade_in_ms, 0);
+                .play_loop(&track, Bus::Music, 1.0, self.system.fade.fade_in(), 0);
             self.system.playing = ChannelPlay {
                 track: Some(track),
                 id: Some(id),
@@ -299,7 +299,7 @@ impl AudioModel {
         self.out.switch(game.channel(ch), track, fade, gain, bus);
     }
 
-    /// A channel volume tween; the ramp is linear, easing is ignored.
+    /// A channel volume tween; the ramp is linear in decibels, easing is ignored.
     pub fn set_channel_gain(&mut self, ch: ChannelSlot, gain: f32, tween_ms: u32) {
         let Some(game) = self.game.as_mut() else {
             return;
@@ -338,7 +338,7 @@ impl AudioModel {
         };
         for (id, end) in std::mem::take(&mut game.one_shots) {
             if end.is_none_or(|end| end > now_ms) {
-                self.out.stop(id, fade_out_ms);
+                self.out.stop(id, Fade::exponential(fade_out_ms));
             }
         }
     }
@@ -364,7 +364,7 @@ impl AudioModel {
             end_ms: None,
             loop_region: None,
             gain: 1.0,
-            fade_in_ms: 0,
+            fade_in: Fade::NONE,
             delay_ms,
         });
         let end = length_ms.map(|l| {
@@ -377,7 +377,7 @@ impl AudioModel {
 
     pub fn stop_voice(&mut self) {
         if let Some((id, _)) = self.game.as_mut().and_then(|game| game.voice.take()) {
-            self.out.stop(id, 0);
+            self.out.stop(id, Fade::NONE);
         }
     }
 
@@ -395,7 +395,7 @@ impl AudioModel {
                 .iter()
                 .any(|(entity, spec)| *entity == play.entity && spec.video == play.video);
             if !shown && let Some(id) = play.id {
-                out.stop(id, 0);
+                out.stop(id, Fade::NONE);
             }
             shown
         });
@@ -498,7 +498,7 @@ impl AudioModel {
     pub fn stop_all(&mut self) {
         self.stop_game();
         if let Some(id) = self.system.playing.id.take() {
-            self.out.stop(id, 0);
+            self.out.stop(id, Fade::NONE);
         }
         self.system.playing.track = None;
         self.system.requested = None;

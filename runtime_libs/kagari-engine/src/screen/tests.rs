@@ -322,6 +322,7 @@ fn same_track_commit_schedules_nothing() {
         fade_out_ms: 100,
         fade_in_ms: 100,
         overlap: true,
+        curve: crate::audio::FadeCurve::Exponential,
     });
     let mut screen = ScreenObj::empty();
     screen.logical.music.track = Some(track.clone());
@@ -876,7 +877,7 @@ fn a_movie_with_audio_stops_one_shots_and_the_voice_then_plays_on_music() {
         audio.take_commands(),
         [AudioCommand::Stop {
             id: *movie_id,
-            fade_out_ms: 0
+            fade_out: crate::audio::Fade::NONE
         }]
     );
 }

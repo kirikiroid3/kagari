@@ -5,7 +5,7 @@ use std::rc::Rc;
 use kagari_vm::AssetId;
 
 use super::model::{AudioModel, ChannelSlot};
-use super::{AudioCommand, Bus};
+use super::{AudioCommand, Bus, Fade, FadeCurve};
 use crate::values::{AudioFade, LoopSpec, Volume};
 
 fn track(id: u32, path: &str) -> LoopSpec {
@@ -22,6 +22,7 @@ fn crossfade(ms: u32) -> AudioFade {
         fade_out_ms: ms,
         fade_in_ms: ms,
         overlap: true,
+        curve: FadeCurve::ConstantPower,
     }
 }
 
@@ -50,7 +51,14 @@ fn same_track_keeps_playing() {
     assert!(audio.take_commands().is_empty());
 }
 
-fn play_b(fade_in_ms: u32, delay_ms: u32) -> AudioCommand {
+fn fade(ms: u32) -> Fade {
+    Fade {
+        ms,
+        curve: FadeCurve::ConstantPower,
+    }
+}
+
+fn play_b(fade_in: Fade, delay_ms: u32) -> AudioCommand {
     AudioCommand::Play {
         id: 2,
         path: "b.ogg".into(),
@@ -59,7 +67,7 @@ fn play_b(fade_in_ms: u32, delay_ms: u32) -> AudioCommand {
         end_ms: None,
         loop_region: Some((0, None)),
         gain: 1.0,
-        fade_in_ms,
+        fade_in,
         delay_ms,
     }
 }
@@ -78,9 +86,9 @@ fn crossfade_between_tracks() {
         [
             AudioCommand::Stop {
                 id: 1,
-                fade_out_ms: 1000
+                fade_out: fade(1000)
             },
-            play_b(1000, 0)
+            play_b(fade(1000), 0)
         ]
     );
 }
@@ -88,22 +96,51 @@ fn crossfade_between_tracks() {
 #[test]
 fn fade_out_then_in() {
     let mut audio = playing_a();
-    let fade = AudioFade {
+    let sequential = AudioFade {
         fade_out_ms: 500,
         fade_in_ms: 800,
         overlap: false,
+        curve: FadeCurve::ConstantPower,
     };
-    audio.change_channel(ChannelSlot::Music, Some(&track(1, "b.ogg")), fade, 1.0);
+    audio.change_channel(
+        ChannelSlot::Music,
+        Some(&track(1, "b.ogg")),
+        sequential,
+        1.0,
+    );
     assert_eq!(
         audio.take_commands(),
         [
             AudioCommand::Stop {
                 id: 1,
-                fade_out_ms: 500
+                fade_out: fade(500)
             },
-            play_b(800, 500)
+            play_b(fade(800), 500)
         ]
     );
+}
+
+/// What each curve promises about a crossfade, at every point of it.
+#[test]
+fn curves_keep_their_crossfade_constant() {
+    for step in 0..=100u8 {
+        let x = f32::from(step) / 100.0;
+        let power = |c: FadeCurve| c.gain(x).powi(2) + c.gain(1.0 - x).powi(2);
+        let gain = |c: FadeCurve| c.gain(x) + c.gain(1.0 - x);
+        assert!((power(FadeCurve::ConstantPower) - 1.0).abs() < 1e-5, "{x}");
+        assert!((gain(FadeCurve::ConstantGain) - 1.0).abs() < 1e-5, "{x}");
+    }
+    // Half of -60 dB.
+    let half = 20.0 * FadeCurve::Exponential.gain(0.5).log10();
+    assert!((half + 30.0).abs() < 1e-3, "{half}");
+    for curve in [
+        FadeCurve::ConstantPower,
+        FadeCurve::ConstantGain,
+        FadeCurve::Exponential,
+    ] {
+        assert_eq!(curve.gain(0.0), 0.0, "{curve:?}");
+        assert!((curve.gain(1.0) - 1.0).abs() < 1e-6, "{curve:?}");
+    }
 }
 
 #[test]
@@ -150,7 +187,7 @@ fn system_music_comes_back_after_the_game() {
         audio.take_commands(),
         [AudioCommand::Stop {
             id: 1,
-            fade_out_ms: 200
+            fade_out: fade(200)
         }]
     );
     audio.end_game();
@@ -158,7 +195,10 @@ fn system_music_comes_back_after_the_game() {
         audio.take_commands().as_slice(),
         [AudioCommand::Play {
             id: 2,
-            fade_in_ms: 200,
+            fade_in: Fade {
+                ms: 200,
+                curve: FadeCurve::ConstantPower
+            },
             ..
         }]
     ));
@@ -186,7 +226,7 @@ fn finished_one_shots_are_forgotten() {
         audio.take_commands(),
         [AudioCommand::Stop {
             id: 2,
-            fade_out_ms: 0
+            fade_out: Fade::NONE
         }]
     );
 }

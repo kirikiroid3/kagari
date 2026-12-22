@@ -25,10 +25,10 @@ and [Headless Mode](https://kagari.suitsu31.club/en/reference/tools/headless/).
 | `platform.rs` | `DesktopPlatform`: the engine's `Platform` |
 | `movies.rs` | `Movies`: movie bytes and facts, one player per `VideoKey`, frame uploads ([Movies](#movies)) |
 | `store.rs` | settings and saves on disk |
-| `audio.rs`, `sounds.rs` | the kira backend (movie audio included) and the sound cache (short sounds decoded, long ones streamed) |
+| `audio.rs`, `fade.rs`, `sounds.rs` | the kira backend (movie audio included), the fade curves and the sound cache (short sounds decoded, long ones streamed) |
 | `input.rs`, `pads.rs` | winit keyboard and mouse mapping, gilrs gamepads |
 | `headless/mod.rs`, `headless/script.rs` | headless sessions and the script parser |
-| `tests.rs` | key mapping, script parsing, store naming, audio spans, WAV sizes past the end of the file, streaming of long sounds |
+| `tests.rs` | key mapping, script parsing, store naming, audio spans, fade curves, WAV sizes past the end of the file, streaming of long sounds |
 
 | Path (`runtime/kagari-desktop-runtime/`) | Contents |
 | ---------------------------------------- | -------- |
@@ -187,7 +187,12 @@ flag that every frame checks; the device is never recreated.
 `audio output unavailable (…); running silent` and drops every command.
 
 - Gains are linear amplitude; kira volume is `20·log10(gain)` dB, silence at 0.001 or below.
-- Tweens and fades are linear.
+- kira moves volumes linearly in decibels, which is what `SetGain` does. It cannot express the
+  other fade curves, so every sound is played as a `Faded` (`fade.rs`): a kira `Sound` around the
+  real one that multiplies each frame by `FadeCurve::gain`. Its fade-in starts after the sound's
+  delay (kira's own `fade_in_tween` runs during the delay). A fade-out starts from the current
+  amplitude; `Fader::fade_out` returns the tween that stops the inner sound when the fade is over,
+  which also ends the decoder thread of a stream.
 - `Play` resolves the sound through `DesktopPlatform::sound` and clamps its times with
   `clamp_span`: a start or end past the audio is clamped to its end (with a warning), an end before
   the start is ignored, a loop region (in file time) that is empty after clamping disables

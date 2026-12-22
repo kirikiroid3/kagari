@@ -5,11 +5,14 @@
     clippy::arithmetic_side_effects
 )]
 
-use kagari_engine::Key;
+use kagari_engine::{Fade, FadeCurve, Key};
+use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle, StaticSoundSettings};
+use kira::sound::{PlaybackState, SoundData};
 use winit::keyboard::KeyCode;
 
 use crate::audio::{Span, clamp_span};
 use crate::exit::Failure;
+use crate::fade::{Faded, Fader};
 use crate::headless::script::{Command, parse};
 use crate::input::{key_code, map_key};
 use crate::sounds::{Sound, SoundCache, stream};
@@ -117,6 +120,134 @@ fn sound_spans_stay_inside_the_audio() {
     assert_eq!(span(0, None, Some((2500, Some(3000)))), plain(0, None));
     // 44.1 kHz rounds to the nearest frame.
     assert_eq!(clamp_span("a.ogg", 44_100, 44_100, 1, None, None).start, 44);
+}
+
+/// A sound of constant amplitude 1 at 1000 Hz, so that a rendered frame is the fade's amplitude
+/// at that millisecond.
+struct Ones {
+    sound: Box<dyn kira::sound::Sound>,
+    handle: StaticSoundHandle,
+    fader: Fader,
+}
+
+impl Ones {
+    fn new(curve: FadeCurve, fade_in_ms: u32, delay_ms: u32) -> Ones {
+        let start = kira::StartTime::Delayed(std::time::Duration::from_millis(delay_ms.into()));
+        let data = StaticSoundData {
+            sample_rate: 1000,
+            frames: vec![kira::Frame::from_mono(1.0); 10_000].into(),
+            settings: StaticSoundSettings::new().start_time(start),
+            slice: None,
+        };
+        let fade_in = Fade {
+            ms: fade_in_ms,
+            curve,
+        };
+        let (sound, (handle, fader)) = Faded {
+            data,
+            fade_in,
+            delay_ms,
+        }
+        .into_sound()
+        .unwrap();
+        Ones {
+            sound,
+            handle,
+            fader,
+        }
+    }
+
+    /// The next `ms` amplitudes, in the blocks of 10 frames an audio callback would ask for.
+    fn render(&mut self, ms: usize) -> Vec<f32> {
+        let info = kira::info::MockInfoBuilder::new().build();
+        let mut out = vec![kira::Frame::ZERO; ms];
+        for block in out.chunks_mut(10) {
+            self.sound.on_start_processing();
+            self.sound.process(block, 0.001, &info);
+        }
+        out.iter().map(|frame| frame.left).collect()
+    }
+
+    fn stop(&mut self, curve: FadeCurve, ms: u32) {
+        let end = self.fader.fade_out(Fade { ms, curve });
+        self.handle.stop(end);
+    }
+}
+
+#[track_caller]
+fn assert_near(actual: f32, expected: f32) {
+    assert!(
+        (actual - expected).abs() < 0.02,
+        "{actual}, expected {expected}"
+    );
+}
+
+#[test]
+fn crossfades_follow_their_curve() {
+    for (curve, half) in [
+        (FadeCurve::ConstantPower, std::f32::consts::FRAC_1_SQRT_2),
+        (FadeCurve::ConstantGain, 0.5),
+        (FadeCurve::Exponential, 0.0316),
+    ] {
+        let mut old = Ones::new(curve, 0, 0);
+        assert_near(old.render(100)[50], 1.0);
+        old.stop(curve, 1000);
+        let mut new = Ones::new(curve, 1000, 0);
+        let (old, new) = (old.render(1100), new.render(1100));
+        assert_near(old[500], half);
+        assert_near(new[500], half);
+        assert_near(old[0], 1.0);
+        assert_near(new[1050], 1.0);
+        assert_eq!(old[1050], 0.0);
+        for ms in 10..1000 {
+            match curve {
+                FadeCurve::ConstantPower => assert_near(old[ms].powi(2) + new[ms].powi(2), 1.0),
+                FadeCurve::ConstantGain => assert_near(old[ms] + new[ms], 1.0),
+                FadeCurve::Exponential => {}
+            }
+        }
+    }
+}
+
+/// The new track of `fade_out_in` waits for the old one; its fade-in must wait too.
+#[test]
+fn a_delayed_sound_fades_in_after_its_delay() {
+    let mut sound = Ones::new(FadeCurve::ConstantGain, 400, 500);
+    let levels = sound.render(1000);
+    assert!(levels[..490].iter().all(|level| *level == 0.0));
+    assert_near(levels[520], 0.05);
+    assert_near(levels[700], 0.5);
+    assert_near(levels[950], 1.0);
+}
+
+#[test]
+fn a_delayed_sound_without_a_fade_starts_at_full_volume() {
+    let mut sound = Ones::new(FadeCurve::ConstantGain, 0, 500);
+    let levels = sound.render(600);
+    let first = levels.iter().position(|level| *level != 0.0).unwrap();
+    assert!((490..=510).contains(&first), "{first}");
+    assert_near(levels[first + 5], 1.0);
+}
+
+#[test]
+fn a_fade_out_starts_from_an_unfinished_fade_in_and_ends_the_sound() {
+    let mut sound = Ones::new(FadeCurve::ConstantGain, 1000, 0);
+    assert_near(sound.render(500)[499], 0.5);
+    sound.stop(FadeCurve::ConstantGain, 200);
+    let levels = sound.render(150);
+    assert_near(levels[0], 0.5);
+    assert_near(levels[100], 0.25);
+    assert!(!sound.sound.finished());
+    sound.render(100);
+    // kira frees a finished sound; a stream's decoder thread ends on the stopped state.
+    assert!(sound.sound.finished());
+    assert_eq!(sound.handle.state(), PlaybackState::Stopped);
+
+    let mut cut = Ones::new(FadeCurve::ConstantPower, 0, 0);
+    cut.render(100);
+    cut.stop(FadeCurve::ConstantPower, 0);
+    assert!(cut.render(10).iter().all(|level| *level == 0.0));
+    assert!(cut.sound.finished());
 }
 
 /// A 16-bit stereo PCM WAV at 44.1 kHz with a `LIST` chunk before `data`, as ffmpeg writes it;

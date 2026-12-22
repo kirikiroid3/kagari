@@ -610,12 +610,25 @@ plays them. Every gain is linear amplitude.
 | Command | Meaning |
 | ------- | ------- |
 | `SetBusGain { bus, gain }` | master × bus volume (0 when either is muted), sent when it changes |
-| `Play { id, path, bus, start_ms, end_ms, loop_region, gain, fade_in_ms, delay_ms }` | start a sound under an engine id |
-| `SetGain { id, gain, tween_ms }` | channel volume tween (linear ramp; easing is ignored) |
-| `Stop { id, fade_out_ms }` | stop a sound |
+| `Play { id, path, bus, start_ms, end_ms, loop_region, gain, fade_in, delay_ms }` | start a sound under an engine id; the fade-in starts after the delay |
+| `SetGain { id, gain, tween_ms }` | channel volume tween (linear in decibels; easing is ignored) |
+| `Stop { id, fade_out }` | stop a sound |
 | `Restart { id }` | `replay_bgm()`: restart the music channel's sound |
 | `PlayMovie { id, path, looping, gain }` | start the audio track of the movie at `path` on `Music`, from its start; looping loops the whole file |
 | `Pause { id }`, `Resume { id }` | freeze or continue a movie's audio |
+
+A fade is a `Fade { ms, curve }`. `FadeCurve::gain(progress)` is the amplitude of a fade-in; a
+fade-out runs the curve backwards. A platform backend must apply `gain`, not a curve of its own:
+
+| `FadeCurve` | `gain(x)` | Crossfade |
+| ----------- | --------- | --------- |
+| `ConstantPower` | `sin(x·π/2)` | the squared amplitudes sum to 1 |
+| `ConstantGain` | `x` | the amplitudes sum to 1 |
+| `Exponential` | `10^(3(x − 1))`, 0 at `x = 0` | linear from −60 dB to 0 dB; both tracks at −30 dB halfway |
+
+The curve comes from `AudioFade::curve`. `decode_audio_fade` reads an `AudioFade` without that
+field (a game built before it existed) as `Exponential`, which is how those games sounded.
+`stop_sounds` always fades with `Exponential`.
 
 The game's channels follow the logical screen: a channel change on the timeline switches the
 track with its `AudioFade` (overlapping or sequential). `begin_game` stops the system music with

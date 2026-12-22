@@ -42,6 +42,56 @@ pub enum Bus {
     Voice,
 }
 
+/// `std::screen::audio::FadeCurve`: how the amplitude moves during a fade.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FadeCurve {
+    ConstantPower,
+    ConstantGain,
+    Exponential,
+}
+
+impl FadeCurve {
+    /// The variant at `index` in declaration order.
+    pub(crate) fn from_index(index: u32) -> Option<FadeCurve> {
+        match index {
+            0 => Some(FadeCurve::ConstantPower),
+            1 => Some(FadeCurve::ConstantGain),
+            2 => Some(FadeCurve::Exponential),
+            _ => None,
+        }
+    }
+
+    /// The linear amplitude of a fade-in at `progress` (0.0..=1.0). A fade-out at `progress` is
+    /// `gain(1.0 - progress)`.
+    pub fn gain(self, progress: f32) -> f32 {
+        match self {
+            FadeCurve::ConstantPower => (progress * std::f32::consts::FRAC_PI_2).sin(),
+            FadeCurve::ConstantGain => progress,
+            // -60 dB to 0 dB; exact silence at the quiet end.
+            FadeCurve::Exponential if progress <= 0.0 => 0.0,
+            FadeCurve::Exponential => 10f32.powf(3.0 * (progress - 1.0)),
+        }
+    }
+}
+
+/// A fade over `ms` milliseconds; 0 changes at once.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Fade {
+    pub ms: u32,
+    pub curve: FadeCurve,
+}
+
+impl Fade {
+    pub const NONE: Fade = Fade::exponential(0);
+
+    pub const fn exponential(ms: u32) -> Fade {
+        Fade {
+            ms,
+            curve: FadeCurve::Exponential,
+        }
+    }
+}
+
 /// What the platform's audio backend does. Gains are linear amplitude.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AudioCommand {
@@ -58,9 +108,11 @@ pub enum AudioCommand {
         end_ms: Option<u32>,
         loop_region: Option<(u32, Option<u32>)>,
         gain: f32,
-        fade_in_ms: u32,
+        /// Starts once `delay_ms` has passed.
+        fade_in: Fade,
         delay_ms: u32,
     },
+    /// Moves the gain of a sound, linearly in decibels.
     SetGain {
         id: u64,
         gain: f32,
@@ -68,7 +120,7 @@ pub enum AudioCommand {
     },
     Stop {
         id: u64,
-        fade_out_ms: u32,
+        fade_out: Fade,
     },
     Restart {
         id: u64,

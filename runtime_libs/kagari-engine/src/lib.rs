@@ -60,7 +60,7 @@ use kagari_vm::{Program, Trap, Vm};
 use sha2::Digest;
 
 pub use assets::{AssetStore, ImageData, Thumbnail, VideoInfo};
-pub use audio::{AudioCommand, Bus};
+pub use audio::{AudioCommand, Bus, Fade, FadeCurve};
 pub use frame::{
     Affine, Dir, Frame, MotionStage, Node, Pose, Rect, Reveal, ShaderEffect, ThumbKey,
     TransitionDraw, VideoKey, VideoRequest,

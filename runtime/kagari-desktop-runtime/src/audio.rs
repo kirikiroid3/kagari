@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use kagari_engine::{AudioCommand, Bus};
+use kagari_engine::{AudioCommand, Bus, Fade};
 use kagari_video::{AudioDecoder, VideoError};
 use kira::sound::FromFileError;
 use kira::sound::static_sound::StaticSoundHandle;
@@ -14,6 +14,7 @@ use kira::{
     AudioManager, AudioManagerSettings, Decibels, DefaultBackend, Easing, StartTime, Tween,
 };
 
+use crate::fade::{Faded, Fader};
 use crate::platform::DesktopPlatform;
 use crate::sounds::{Sound, stream};
 
@@ -26,7 +27,7 @@ fn db(gain: f32) -> Decibels {
     }
 }
 
-/// A linear tween of `ms` milliseconds, starting now.
+/// A tween of `ms` milliseconds, linear in decibels, starting now.
 fn tw(ms: u32) -> Tween {
     Tween {
         start_time: StartTime::Immediate,
@@ -126,7 +127,7 @@ struct PlayParams {
     end_ms: Option<u32>,
     loop_region: Option<(u32, Option<u32>)>,
     gain: f32,
-    fade_in_ms: u32,
+    fade_in: Fade,
     delay_ms: u32,
 }
 
@@ -210,8 +211,16 @@ impl Decoder for MovieAudio {
 
 struct Playing {
     handle: Handle,
+    fader: Fader,
     bus: Bus,
     params: PlayParams,
+}
+
+impl Playing {
+    fn stop(&mut self, fade_out: Fade) {
+        let end = self.fader.fade_out(fade_out);
+        self.handle.stop(end);
+    }
 }
 
 /// The audio output: three sub-tracks (music, sound, voice) and the playing sounds by engine id.
@@ -291,7 +300,7 @@ impl AudioOut {
                     end_ms,
                     loop_region,
                     gain,
-                    fade_in_ms,
+                    fade_in,
                     delay_ms,
                 } => {
                     let params = PlayParams {
@@ -300,7 +309,7 @@ impl AudioOut {
                         end_ms,
                         loop_region,
                         gain,
-                        fade_in_ms,
+                        fade_in,
                         delay_ms,
                     };
                     self.play(id, bus, params, platform);
@@ -312,8 +321,8 @@ impl AudioOut {
                     }
                     None => log::debug!("audio: SetGain for unknown sound {id}"),
                 },
-                AudioCommand::Stop { id, fade_out_ms } => match self.playing.remove(&id) {
-                    Some(mut p) => p.handle.stop(tw(fade_out_ms)),
+                AudioCommand::Stop { id, fade_out } => match self.playing.remove(&id) {
+                    Some(mut p) => p.stop(fade_out),
                     None => log::debug!("audio: Stop for unknown sound {id}"),
                 },
                 AudioCommand::Restart { id } => match self.playing.get(&id) {
@@ -323,7 +332,7 @@ impl AudioOut {
                     Some(p) => {
                         let bus = p.bus;
                         let params = PlayParams {
-                            fade_in_ms: 0,
+                            fade_in: Fade::NONE,
                             delay_ms: 0,
                             ..p.params.clone()
                         };
@@ -369,7 +378,7 @@ impl AudioOut {
         platform: &mut DesktopPlatform,
     ) {
         if let Some(mut old) = self.playing.remove(&id) {
-            old.handle.stop(tw(0));
+            old.stop(Fade::NONE);
         }
         let Some(bytes) = platform.movie_bytes(&path) else {
             return;
@@ -389,21 +398,26 @@ impl AudioOut {
         let Some(track) = self.bus(Bus::Music) else {
             return;
         };
-        match track.play(data) {
-            Ok(handle) => {
+        match track.play(Faded {
+            data,
+            fade_in: Fade::NONE,
+            delay_ms: 0,
+        }) {
+            Ok((handle, fader)) => {
                 let params = PlayParams {
                     path,
                     start_ms: 0,
                     end_ms: None,
                     loop_region: None,
                     gain,
-                    fade_in_ms: 0,
+                    fade_in: Fade::NONE,
                     delay_ms: 0,
                 };
                 self.playing.insert(
                     id,
                     Playing {
                         handle: Handle::Movie(handle),
+                        fader,
                         bus: Bus::Music,
                         params,
                     },
@@ -416,7 +430,7 @@ impl AudioOut {
     /// Starts `params` under `id`, stopping whatever played under it.
     fn play(&mut self, id: u64, bus: Bus, params: PlayParams, platform: &mut DesktopPlatform) {
         if let Some(mut old) = self.playing.remove(&id) {
-            old.handle.stop(tw(0));
+            old.stop(Fade::NONE);
         }
         let Some(sound) = platform.sound(&params.path) else {
             return;
@@ -442,39 +456,41 @@ impl AudioOut {
                     (None, None) => $data.start_position(start),
                 };
                 data = data.volume(db(params.gain));
-                if params.fade_in_ms > 0 {
-                    data = data.fade_in_tween(Some(tw(params.fade_in_ms)));
-                }
                 if params.delay_ms > 0 {
                     data = data.start_time(StartTime::Delayed(Duration::from_millis(u64::from(
                         params.delay_ms,
                     ))));
                 }
-                data
+                Faded {
+                    data,
+                    fade_in: params.fade_in,
+                    delay_ms: params.delay_ms,
+                }
             }};
         }
         let Some(track) = self.bus(bus) else {
             return;
         };
-        let handle = match sound {
+        let played = match sound {
             Sound::Decoded(data) => track
                 .play(configure!(*data))
-                .map(Handle::Decoded)
+                .map(|(handle, fader)| (Handle::Decoded(handle), fader))
                 .map_err(|e| e.to_string()),
             Sound::Streamed { bytes, .. } => match stream(&bytes) {
                 Ok(data) => track
                     .play(configure!(data))
-                    .map(Handle::Streamed)
+                    .map(|(handle, fader)| (Handle::Streamed(handle), fader))
                     .map_err(|e| e.to_string()),
                 Err(e) => Err(e.to_string()),
             },
         };
-        match handle {
-            Ok(handle) => {
+        match played {
+            Ok((handle, fader)) => {
                 self.playing.insert(
                     id,
                     Playing {
                         handle,
+                        fader,
                         bus,
                         params,
                     },

@@ -90,7 +90,8 @@ std_adts! {
 
     Loop = "std::screen::audio::Loop", false, [Loop(audio, loop_start, loop_end)];
     Sound = "std::screen::audio::Sound", false, [Sound(audio, volume, start, end, delay)];
-    AudioFade = "std::screen::audio::AudioFade", false, [AudioFade(fade_out, fade_in, overlap)];
+    AudioFade = "std::screen::audio::AudioFade", false, [AudioFade(fade_out, fade_in, overlap, curve)];
+    FadeCurve = "std::screen::audio::FadeCurve", true, [ConstantPower(), ConstantGain(), Exponential()];
 
     Filter = "std::screen::shader::Filter", false, [Filter(shader, args)];
     Mix = "std::screen::shader::Mix", false, [Mix(shader, args)];
