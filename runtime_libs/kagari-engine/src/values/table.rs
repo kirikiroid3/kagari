@@ -2,6 +2,22 @@
 //! of the `.kis` declarations, which the emitter keeps). `values/tests.rs` checks this table
 //! against a compiled program.
 
+use kagari_vm::Value;
+
+use super::StdTypes;
+use crate::audio::FadeCurve;
+
+/// What the engine did before `field` of `t` existed, for games compiled without it. Every
+/// field added to a std type after 0.4.0 needs an entry; it never changes.
+pub(super) fn legacy_default(t: StdTy, field: &str) -> Option<fn(&StdTypes) -> Value> {
+    match (t, field) {
+        (StdTy::AudioFade, "curve") => {
+            Some(|std| std.unit(StdTy::FadeCurve, FadeCurve::Exponential as u32))
+        }
+        _ => None,
+    }
+}
+
 /// A std struct or enum. A struct is one variant named like the struct.
 pub(crate) struct AdtDecl {
     pub path: &'static str,
@@ -12,7 +28,6 @@ pub(crate) struct AdtDecl {
 /// A variant; positional fields are `None`.
 pub(crate) struct VariantDecl {
     pub name: &'static str,
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by the drift test"))]
     pub fields: &'static [Option<&'static str>],
 }
 
@@ -34,6 +49,7 @@ macro_rules! std_adts {
 
         impl StdTy {
             pub const COUNT: usize = [$(StdTy::$ty),*].len();
+            pub const ALL: [StdTy; StdTy::COUNT] = [$(StdTy::$ty),*];
         }
 
         pub(crate) static STD_ADTS: [AdtDecl; StdTy::COUNT] = [$(

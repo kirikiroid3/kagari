@@ -108,12 +108,13 @@ a clock. Assets are decoded lazily through `read_asset`.
 `Engine::boot(bytes, platform, now_ms)`:
 
 1. `Program::load` parses and verifies the bytecode ([The VM](./vm.md)); a failure is
-   `BootError::Load`.
+   `BootError::Load`. The message names the Kagari version that built the game when it differs
+   from this engine's.
 2. The script hash, the lowercase hex SHA-256 of the whole `game.kagari`, is computed for saves.
-3. `Bindings::new` resolves every import of the module by its std path (below). An unknown path is
-   `BootError::UnsupportedImport`.
-4. `EngineState::new` resolves the std types and initializes every `Setting` and `Meta` static to
-   its init constant (`Stores::initial`).
+3. `Bindings::new` checks the required features and resolves every import of the module by its std
+   path and revision (below). What the engine lacks is `BootError::Unsupported`.
+4. `EngineState::new` matches the std types by name (`StdTypes::resolve`, the same error) and
+   initializes every `Setting` and `Meta` static to its init constant (`Stores::initial`).
 5. `main` runs. Navigation requested during `main` is dropped with a warning.
 6. `SystemConfig::decode` reads the returned `System` by field index (`title`, `resolution`,
    `start`, `game`, `save_slots`, `auto_slots`, `backlog`, `font`, `text`, `settings`,
@@ -162,22 +163,25 @@ The VM executes `CALLIMP` by calling `Host::import(vm, ImportId, args)`; `HostCt
 by indexing `Bindings` with `ImportId.0` and calling the bound `StdImport`.
 
 - **Import tables.** Each std module area declares an enum with `import_table!`, one variant per
-  std path: `ScreenImport` (`std::screen::*`), `AudioImport` (`std::screen::audio::*`),
-  `NarrativeImport`, `SystemImport`, `NavImport`, `SavesImport`, `UiImport`.
-  `StdImport::from_path` asks them in that order; the first that knows the path wins. Each enum
-  has a `call(self, ctx, vm, args)` that matches on the variant.
-- **Binding at boot.** `Bindings::new` maps every import of the module once. A path no table
-  knows fails the boot with ``the bytecode imports `<path>`, which this runtime does not provide``. So
-  a program can only call what this engine implements, and an unknown import is found before any
-  code runs.
+  std path and revision: `ScreenImport` (`std::screen::*`), `AudioImport`
+  (`std::screen::audio::*`), `NarrativeImport`, `SystemImport`, `NavImport`, `SavesImport`,
+  `UiImport`. `StdImport::find` asks them in that order; the first that knows the pair wins. Each
+  enum has a `call(self, ctx, vm, args)` that matches on the variant.
+- **Binding at boot.** `Bindings::new` maps every import of the module once. A path, revision,
+  kind or parameter count no table has fails the boot with ``the game needs `<path>`, which this
+  runtime does not provide``, unless the import is optional: then it stays unbound, HASIMP
+  reports it missing and a call panics. So a program can only call what this engine implements,
+  and a missing import is found before any code runs.
 - **Arguments.** `values::arg(vm, path, args, i)` returns argument `i` by value, loading a
   cell-rooted `Value::Ref` through `vm.load`. `&mut self` receivers stay references: the screen
   imports resolve them to a screen part (`screen/parts.rs`).
 - **Std values.** Std structs and enums are positional `Value::Adt`s. `values/table.rs` lists the
   path, variants and fields of every std type the engine reads or builds, in `.kis` declaration
   order; `StdTypes::resolve` maps each to the program's type, or a synthetic type when the program
-  never mentions it. Decoders read fields by index (for example `TextEffect` has 11 fields,
-  `TextStyle` 12, `System` 11).
+  never mentions it. `StdTypes::variant` and `fields` return a value in the engine's layout and
+  `make` builds it in the program's, so decoders read fields by index whatever version built the
+  game ([Compatibility](../std/builtins.md#compatibility)). Never read the fields of a std value
+  directly.
 - **Host objects.** Opaque std types are `Value::Host(HostObj)`: `ScreenObj`, `NarrativeObj`,
   `ArmObj`, `DivergenceObj`, UI elements and placed elements, screen parts and pending changes.
   Signal getters and setters are `Value::HostFn`; the VM calls them through
@@ -626,8 +630,9 @@ fade-out runs the curve backwards. A platform backend must apply `gain`, not a c
 | `ConstantGain` | `x` | the amplitudes sum to 1 |
 | `Exponential` | `10^(3(x − 1))`, 0 at `x = 0` | linear from −60 dB to 0 dB; both tracks at −30 dB halfway |
 
-The curve comes from `AudioFade::curve`. `decode_audio_fade` reads an `AudioFade` without that
-field (a game built before it existed) as `Exponential`, which is how those games sounded.
+The curve comes from `AudioFade::curve`. A game built before that field existed gets its legacy
+default ([Compatibility](../std/builtins.md#compatibility)), `Exponential`, which is how those
+games sounded.
 `stop_sounds` always fades with `Exponential`.
 
 The game's channels follow the logical screen: a channel change on the timeline switches the

@@ -9,7 +9,12 @@ use crate::db::{MemoryFileSystem, RootDatabase};
 use crate::diagnostic::{DiagnosticCode, Severity};
 use crate::input::FilePath;
 
-use super::build;
+use crate::def_map::CrateId;
+use crate::eval::std_items::std_table;
+use crate::item_tree::{ItemId, ItemIndex, ItemKind, item_tree};
+use crate::signatures::program_signatures;
+
+use super::{Emitter, build};
 
 #[test]
 fn a_program_without_main_has_no_bytecode() {
@@ -91,6 +96,79 @@ fn slider_import_takes_its_range() {
         .expect("the slider import is emitted");
     assert_eq!(slider.params, 3);
     assert_eq!(kagari_bytecode::verify(module), Ok(()));
+}
+
+/// The std ABI a compiled game relies on: every builtin with its revision, kind and parameter
+/// count, and every std type's layout. A change here needs the rules of
+/// `docs/dev/src/std/builtins.md`, "Compatibility": games already built keep the old ABI.
+/// `kagari-engine` checks its import tables against this snapshot.
+#[test]
+fn std_abi() {
+    let mut files = FxHashMap::default();
+    files.insert(PathBuf::from("/game/main.kis"), "fn main() {}".to_owned());
+    let db = RootDatabase::new(Arc::new(MemoryFileSystem(files)));
+    let program = db.program(FilePath::disk("/game/main.kis"));
+    let std = std_table(&db, program).as_ref().unwrap();
+    let mut emitter = Emitter::new(&db, program, std, program_signatures(&db, program), None);
+    for (file, _) in emitter
+        .maps
+        .files
+        .iter()
+        .filter(|(_, krate)| *krate == CrateId::Std)
+    {
+        let tree = item_tree(&db, *file);
+        for (index, item) in tree.items.iter().enumerate() {
+            let item_id = ItemId {
+                file: *file,
+                index: ItemIndex::from_usize(index).unwrap(),
+            };
+            match item.kind {
+                ItemKind::Fn {
+                    has_body: false, ..
+                } => {
+                    emitter.import(item_id);
+                }
+                ItemKind::Struct { .. } | ItemKind::Enum { .. } if !item.has_attr("builtin") => {
+                    emitter.type_id(item_id);
+                }
+                _ => {}
+            }
+        }
+    }
+    let module = &emitter.module;
+    let string = |id: kagari_bytecode::StrId| module.strings[id.0 as usize].as_str();
+    let mut lines: Vec<String> = module
+        .imports
+        .iter()
+        .map(|import| {
+            format!(
+                "fn {}@{} {}({})",
+                string(import.path),
+                import.rev,
+                import.kind.name(),
+                import.params
+            )
+        })
+        .collect();
+    lines.extend(module.types.iter().map(|ty| {
+        let variants: Vec<String> = ty
+            .variants
+            .iter()
+            .map(|variant| {
+                let fields: Vec<&str> = variant
+                    .fields
+                    .iter()
+                    .map(|field| field.map_or("_", string))
+                    .collect();
+                format!("{}({})", string(variant.name), fields.join(", "))
+            })
+            .collect();
+        let keyword = if ty.is_enum { "enum" } else { "struct" };
+        format!("{keyword} {} {}", string(ty.path), variants.join(" | "))
+    }));
+    lines.sort();
+    lines.extend(kagari_std::FEATURES.iter().map(|f| format!("feature {f}")));
+    insta::assert_snapshot!(lines.join("\n"));
 }
 
 const HELPERS: &str = "\

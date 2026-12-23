@@ -1,5 +1,6 @@
 //! The `#[builtin]` functions of `std::ui`, and how computation results land on elements.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use kagari_vm::{HostObj, RefRoot, Trap, Value, Vm, value_eq};
@@ -19,36 +20,36 @@ use crate::values::{
 import_table!(
     /// The `#[builtin]` functions of `std::ui`.
     UiImport {
-        Signal = "std::ui::signal",
-        Effect = "std::ui::effect",
-        Each = "std::ui::each",
-        Show = "std::ui::show",
-        Label = "std::ui::label",
-        Spacer = "std::ui::spacer",
-        Scroll = "std::ui::scroll",
-        Thumbnail = "std::ui::thumbnail",
-        Message = "std::ui::message",
-        Width = "std::ui::Element::width",
-        Height = "std::ui::Element::height",
-        Padding = "std::ui::Element::padding",
-        Gap = "std::ui::Element::gap",
-        Align = "std::ui::Element::align",
-        Grow = "std::ui::Element::grow",
-        Background = "std::ui::Element::background",
-        Opacity = "std::ui::Element::opacity",
-        FocusOrder = "std::ui::Element::focus_order",
-        At = "std::ui::Element::at",
-        Cover = "std::ui::Element::cover",
-        Column = "std::ui::column",
-        Row = "std::ui::row",
-        Layer = "std::ui::layer",
-        Text = "std::ui::text",
-        Image = "std::ui::image",
-        GameScreen = "std::ui::game_screen",
-        Button = "std::ui::button",
-        Slider = "std::ui::slider",
-        Toggle = "std::ui::toggle",
-        Select = "std::ui::select",
+        Signal = "std::ui::signal" fn(1),
+        Effect = "std::ui::effect" fn(1),
+        Each = "std::ui::each" fn(2),
+        Show = "std::ui::show" fn(2),
+        Label = "std::ui::label" fn(1),
+        Spacer = "std::ui::spacer" fn(0),
+        Scroll = "std::ui::scroll" fn(1),
+        Thumbnail = "std::ui::thumbnail" fn(1),
+        Message = "std::ui::message" fn(2),
+        Width = "std::ui::Element::width" fn(2),
+        Height = "std::ui::Element::height" fn(2),
+        Padding = "std::ui::Element::padding" fn(2),
+        Gap = "std::ui::Element::gap" fn(2),
+        Align = "std::ui::Element::align" fn(3),
+        Grow = "std::ui::Element::grow" fn(2),
+        Background = "std::ui::Element::background" fn(2),
+        Opacity = "std::ui::Element::opacity" fn(2),
+        FocusOrder = "std::ui::Element::focus_order" fn(2),
+        At = "std::ui::Element::at" fn(3),
+        Cover = "std::ui::Element::cover" fn(1),
+        Column = "std::ui::column" fn(1),
+        Row = "std::ui::row" fn(1),
+        Layer = "std::ui::layer" fn(1),
+        Text = "std::ui::text" fn(1),
+        Image = "std::ui::image" fn(1),
+        GameScreen = "std::ui::game_screen" fn(1),
+        Button = "std::ui::button" fn(1),
+        Slider = "std::ui::slider" fn(3),
+        Toggle = "std::ui::toggle" fn(1),
+        Select = "std::ui::select" fn(1),
     }
 );
 
@@ -106,7 +107,7 @@ fn props(ctx: &HostCtx, v: &Value, t: StdTy, path: &str, what: &str) -> Result<V
     ctx.state
         .std
         .fields(v, t)
-        .map(<[Value]>::to_vec)
+        .map(Cow::into_owned)
         .map_err(|_| not_a(path, what))
 }
 
@@ -177,7 +178,7 @@ fn decode_fit(ctx: &HostCtx, v: &Value) -> Result<Fit, Trap> {
 /// A `SaveSlot` as the key of its thumbnail.
 fn decode_slot(ctx: &HostCtx, v: &Value) -> Result<ThumbKey, Trap> {
     let (variant, fields) = ctx.state.std.variant(v, StdTy::SaveSlot)?;
-    match (variant, fields) {
+    match (variant, &*fields) {
         (0, [k]) => Ok(ThumbKey::Manual(decode_int(k, "SaveSlot", "Manual")?)),
         (1, []) => Ok(ThumbKey::Quick),
         (2, [k]) => Ok(ThumbKey::Auto(decode_int(k, "SaveSlot", "Auto")?)),
@@ -287,7 +288,7 @@ impl UiImport {
             }
             I::Padding => with_mods(vm, path, &args, |obj, v| {
                 let f = ctx.state.std.fields(v, StdTy::Insets)?;
-                for (slot, field) in obj.mods.padding.iter_mut().zip(f) {
+                for (slot, field) in obj.mods.padding.iter_mut().zip(&*f) {
                     *slot = (decode_int::<i32>(field, "Insets", "inset")? as f32).max(0.0);
                 }
                 Ok(())

@@ -39,7 +39,7 @@ pub fn disassemble(module: &Module, filter: &dyn Fn(&str) -> bool) -> String {
             }
             out.push('\n');
             match *instr {
-                Instr::CallImp { import, .. } => {
+                Instr::CallImp { import, .. } | Instr::HasImport { import, .. } => {
                     imports.insert(import.0);
                 }
                 Instr::RefStatic { var, .. } => {
@@ -59,9 +59,10 @@ pub fn disassemble(module: &Module, filter: &dyn Fn(&str) -> bool) -> String {
             Some(import) => {
                 let _ = writeln!(
                     out,
-                    "import {} [{}] params={}",
-                    d.string(import.path),
+                    "import {} [{}{}] params={}",
+                    d.import(index),
                     import.kind.name(),
+                    if import.optional { ", optional" } else { "" },
                     import.params
                 );
             }
@@ -205,8 +206,13 @@ impl Disasm<'_> {
         get(&self.m.functions, id).map_or_else(|| format!("?fn{id}"), |f| self.string(f.path))
     }
 
+    /// The path, with `@rev` after the first revision.
     fn import(&self, id: u32) -> String {
-        get(&self.m.imports, id).map_or_else(|| format!("?import{id}"), |i| self.string(i.path))
+        match get(&self.m.imports, id) {
+            None => format!("?import{id}"),
+            Some(i) if i.rev == 0 => self.string(i.path),
+            Some(i) => format!("{}@{}", self.string(i.path), i.rev),
+        }
     }
 
     fn static_path(&self, id: StaticId) -> String {
@@ -438,6 +444,7 @@ impl Disasm<'_> {
                 count,
                 func,
             } => vec![reg(dst), regs(captures, count), self.func(func.0)],
+            Instr::HasImport { dst, import } => vec![reg(dst), self.import(import.0)],
             Instr::Rand { dst, domain } => vec![
                 reg(dst),
                 match domain {

@@ -70,22 +70,22 @@ impl HostObject for ArmObj {
 import_table!(
     /// The `std::narrative` imports.
     NarrativeImport {
-        Line = "std::narrative::Narrative::line",
-        Menu = "std::narrative::Narrative::menu",
-        Hud = "std::narrative::Narrative::hud",
-        History = "std::narrative::Narrative::history",
-        Mode = "std::narrative::Narrative::mode",
-        SetMode = "std::narrative::Narrative::set_mode",
-        Advance = "std::narrative::Narrative::advance",
-        Select = "std::narrative::Narrative::select",
-        Save = "std::narrative::Narrative::save",
-        Rewind = "std::narrative::Narrative::rewind",
-        Call = "std::narrative::Narrative::call",
-        ReplayVoice = "std::narrative::Narrative::replay_voice",
-        MetaGet = "std::narrative::Meta::get",
-        MetaSet = "std::narrative::Meta::set",
-        MetaWrite = "std::narrative::Meta::write",
-        MetaInit = "std::narrative::meta",
+        Line = "std::narrative::Narrative::line" fn(1),
+        Menu = "std::narrative::Narrative::menu" fn(1),
+        Hud = "std::narrative::Narrative::hud" fn(1),
+        History = "std::narrative::Narrative::history" fn(1),
+        Mode = "std::narrative::Narrative::mode" fn(1),
+        SetMode = "std::narrative::Narrative::set_mode" fn(2),
+        Advance = "std::narrative::Narrative::advance" fn(1),
+        Select = "std::narrative::Narrative::select" fn(2),
+        Save = "std::narrative::Narrative::save" fn(2),
+        Rewind = "std::narrative::Narrative::rewind" fn(2),
+        Call = "std::narrative::Narrative::call" fn(2),
+        ReplayVoice = "std::narrative::Narrative::replay_voice" fn(2),
+        MetaGet = "std::narrative::Meta::get" fn(1),
+        MetaSet = "std::narrative::Meta::set" fn(2),
+        MetaWrite = "std::narrative::Meta::write" instant(2),
+        MetaInit = "std::narrative::meta" const(1),
     }
 );
 

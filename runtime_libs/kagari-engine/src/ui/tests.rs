@@ -23,7 +23,7 @@ impl Tree {
         let (_vm, state) = engine(STD_TYPES);
         Tree {
             ui: UiState::new(),
-            text: TextSystem::new(),
+            text: TextSystem::new(state.std.clone()),
             assets: state.assets,
         }
     }

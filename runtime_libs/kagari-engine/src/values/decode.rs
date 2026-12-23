@@ -425,11 +425,11 @@ fn option_with<T>(
 // Decoders
 
 pub(crate) fn decode_duration_ms(std: &StdTypes, v: &Value) -> Result<u32, Trap> {
-    int_field(std.fields(v, StdTy::Duration)?, 0, "Duration", "ms")
+    int_field(&std.fields(v, StdTy::Duration)?, 0, "Duration", "ms")
 }
 
 pub(crate) fn decode_point(std: &StdTypes, v: &Value) -> Result<[i32; 2], Trap> {
-    let f = std.fields(v, StdTy::Point)?;
+    let f = &*std.fields(v, StdTy::Point)?;
     Ok([
         int_field(f, 0, "Point", "x")?,
         int_field(f, 1, "Point", "y")?,
@@ -437,7 +437,7 @@ pub(crate) fn decode_point(std: &StdTypes, v: &Value) -> Result<[i32; 2], Trap> 
 }
 
 pub(crate) fn decode_offset(std: &StdTypes, v: &Value) -> Result<[i32; 2], Trap> {
-    let f = std.fields(v, StdTy::Offset)?;
+    let f = &*std.fields(v, StdTy::Offset)?;
     Ok([
         int_field(f, 0, "Offset", "dx")?,
         int_field(f, 1, "Offset", "dy")?,
@@ -445,12 +445,12 @@ pub(crate) fn decode_offset(std: &StdTypes, v: &Value) -> Result<[i32; 2], Trap>
 }
 
 pub(crate) fn decode_size(std: &StdTypes, v: &Value) -> Result<[u32; 2], Trap> {
-    let f = std.fields(v, StdTy::Size)?;
+    let f = &*std.fields(v, StdTy::Size)?;
     Ok([int_field(f, 0, "Size", "w")?, int_field(f, 1, "Size", "h")?])
 }
 
 pub(crate) fn decode_anchor(std: &StdTypes, v: &Value) -> Result<[Decimal; 2], Trap> {
-    let f = std.fields(v, StdTy::Anchor)?;
+    let f = &*std.fields(v, StdTy::Anchor)?;
     Ok([
         decode_decimal(field(f, 0, "Anchor")?)?,
         decode_decimal(field(f, 1, "Anchor")?)?,
@@ -459,11 +459,11 @@ pub(crate) fn decode_anchor(std: &StdTypes, v: &Value) -> Result<[Decimal; 2], T
 
 /// An `Angle`, in degrees.
 pub(crate) fn decode_angle(std: &StdTypes, v: &Value) -> Result<Decimal, Trap> {
-    decode_decimal(field(std.fields(v, StdTy::Angle)?, 0, "Angle")?)
+    decode_decimal(field(&std.fields(v, StdTy::Angle)?, 0, "Angle")?)
 }
 
 pub(crate) fn decode_color(std: &StdTypes, v: &Value) -> Result<[u8; 4], Trap> {
-    let f = std.fields(v, StdTy::Color)?;
+    let f = &*std.fields(v, StdTy::Color)?;
     Ok([
         int_field(f, 0, "Color", "r")?,
         int_field(f, 1, "Color", "g")?,
@@ -473,15 +473,15 @@ pub(crate) fn decode_color(std: &StdTypes, v: &Value) -> Result<[u8; 4], Trap> {
 }
 
 pub(crate) fn decode_entity_id(std: &StdTypes, v: &Value) -> Result<u32, Trap> {
-    int_field(std.fields(v, StdTy::EntityId)?, 0, "EntityId", "0")
+    int_field(&std.fields(v, StdTy::EntityId)?, 0, "EntityId", "0")
 }
 
 pub(crate) fn decode_part(std: &StdTypes, v: &Value) -> Result<u8, Trap> {
-    int_field(std.fields(v, StdTy::Part)?, 0, "Part", "0")
+    int_field(&std.fields(v, StdTy::Part)?, 0, "Part", "0")
 }
 
 pub(crate) fn decode_mark(std: &StdTypes, v: &Value) -> Result<u8, Trap> {
-    int_field(std.fields(v, StdTy::Mark)?, 0, "Mark", "0")
+    int_field(&std.fields(v, StdTy::Mark)?, 0, "Mark", "0")
 }
 
 pub(crate) fn decode_direction(std: &StdTypes, v: &Value) -> Result<Direction, Trap> {
@@ -506,7 +506,7 @@ pub(crate) fn decode_valign(std: &StdTypes, v: &Value) -> Result<VAlign, Trap> {
 
 pub(crate) fn decode_easing(std: &StdTypes, v: &Value) -> Result<Easing, Trap> {
     let (variant, fields) = std.variant(v, StdTy::Easing)?;
-    match (variant, fields) {
+    match (variant, &*fields) {
         (31, [x1, y1, x2, y2]) => Ok(Easing::CubicBezier([
             decode_decimal(x1)?,
             decode_decimal(y1)?,
@@ -523,7 +523,7 @@ pub(crate) fn decode_easing(std: &StdTypes, v: &Value) -> Result<Easing, Trap> {
 
 pub(crate) fn decode_resize(std: &StdTypes, v: &Value) -> Result<Resize, Trap> {
     let (variant, fields) = std.variant(v, StdTy::Resize)?;
-    match (variant, fields) {
+    match (variant, &*fields) {
         (0, []) => Ok(Resize::Natural),
         (1, [factor]) => Ok(Resize::Factor(decode_decimal(factor)?)),
         (2, [w]) => Ok(Resize::Width(int_as(w, "Resize", "Width")?)),
@@ -536,7 +536,7 @@ pub(crate) fn decode_resize(std: &StdTypes, v: &Value) -> Result<Resize, Trap> {
 }
 
 pub(crate) fn decode_tween(std: &StdTypes, v: &Value) -> Result<Tween, Trap> {
-    let f = std.fields(v, StdTy::Tween)?;
+    let f = &*std.fields(v, StdTy::Tween)?;
     Ok(Tween {
         duration_ms: decode_duration_ms(std, field(f, 0, "Tween")?)?,
         easing: decode_easing(std, field(f, 1, "Tween")?)?,
@@ -551,7 +551,7 @@ fn decode_transition_kind(
 ) -> Result<TransitionKind, Trap> {
     let (variant, f) = std.variant(v, StdTy::TransitionKind)?;
     let ty = "TransitionKind";
-    Ok(match (variant, f) {
+    Ok(match (variant, &*f) {
         (0, []) => TransitionKind::Cut,
         (1, []) => TransitionKind::Crossfade,
         (2, [mask, softness, reverse]) => TransitionKind::Rule {
@@ -582,7 +582,7 @@ pub(crate) fn decode_transition(
     types: &TypeTable,
     v: &Value,
 ) -> Result<Transition, Trap> {
-    let f = std.fields(v, StdTy::Transition)?;
+    let f = &*std.fields(v, StdTy::Transition)?;
     Ok(Transition {
         kind: decode_transition_kind(std, types, field(f, 0, "Transition")?)?,
         duration_ms: decode_duration_ms(std, field(f, 1, "Transition")?)?,
@@ -623,13 +623,14 @@ pub(crate) fn decode_effect(
     v: &Value,
     t: StdTy,
 ) -> Result<EffectSpec, Trap> {
-    let f = std.fields(v, t)?;
+    let f = &*std.fields(v, t)?;
     let ty = super::STD_ADTS[t as usize].path;
     effect(std, types, field(f, 0, ty)?, field(f, 1, ty)?, None)
 }
 
 fn decode_behavior(std: &StdTypes, v: &Value) -> Result<LocalMotionBehavior, Trap> {
-    match std.variant(v, StdTy::LocalMotionBehavior)? {
+    let (variant, fields) = std.variant(v, StdTy::LocalMotionBehavior)?;
+    match (variant, &*fields) {
         (0, [after, period]) => Ok(LocalMotionBehavior::Periodic {
             after_ms: decode_duration_ms(std, after)?,
             period_ms: decode_duration_ms(std, period)?,
@@ -648,7 +649,7 @@ pub(crate) fn decode_local_motion(
     types: &TypeTable,
     v: &Value,
 ) -> Result<EffectSpec, Trap> {
-    let f = std.fields(v, StdTy::LocalMotion)?;
+    let f = &*std.fields(v, StdTy::LocalMotion)?;
     let ty = "LocalMotion";
     let behavior = decode_behavior(std, field(f, 2, ty)?)?;
     effect(
@@ -665,7 +666,7 @@ pub(crate) fn decode_paint(
     types: &TypeTable,
     v: &Value,
 ) -> Result<PaintSpec, Trap> {
-    let f = std.fields(v, StdTy::ShaderPaint)?;
+    let f = &*std.fields(v, StdTy::ShaderPaint)?;
     let ty = "Paint";
     Ok(PaintSpec {
         texture: effect(std, types, field(f, 0, ty)?, field(f, 1, ty)?, None)?,
@@ -681,7 +682,7 @@ pub(crate) fn decode_transitional_motion(
     types: &TypeTable,
     v: &Value,
 ) -> Result<TransitionalMotionSpec, Trap> {
-    let f = std.fields(v, StdTy::TransitionalMotion)?;
+    let f = &*std.fields(v, StdTy::TransitionalMotion)?;
     let ty = "TransitionalMotion";
     Ok(TransitionalMotionSpec {
         effect: effect(std, types, field(f, 0, ty)?, field(f, 1, ty)?, None)?,
@@ -692,7 +693,7 @@ pub(crate) fn decode_transitional_motion(
 }
 
 pub(crate) fn decode_pose(std: &StdTypes, v: &Value) -> Result<PoseSpec, Trap> {
-    let f = std.fields(v, StdTy::Pose)?;
+    let f = &*std.fields(v, StdTy::Pose)?;
     Ok(PoseSpec {
         position: decode_point(std, field(f, 0, "Pose")?)?,
         scale: decode_decimal(field(f, 1, "Pose")?)?,
@@ -701,7 +702,7 @@ pub(crate) fn decode_pose(std: &StdTypes, v: &Value) -> Result<PoseSpec, Trap> {
 }
 
 fn decode_motion_key(std: &StdTypes, v: &Value) -> Result<MotionKey, Trap> {
-    let f = std.fields(v, StdTy::MotionKey)?;
+    let f = &*std.fields(v, StdTy::MotionKey)?;
     Ok(MotionKey {
         at_ms: decode_duration_ms(std, field(f, 0, "MotionKey")?)?,
         offset: decode_offset(std, field(f, 1, "MotionKey")?)?,
@@ -712,7 +713,7 @@ fn decode_motion_key(std: &StdTypes, v: &Value) -> Result<MotionKey, Trap> {
 }
 
 pub(crate) fn decode_motion(std: &StdTypes, v: &Value) -> Result<Motion, Trap> {
-    let f = std.fields(v, StdTy::Motion)?;
+    let f = &*std.fields(v, StdTy::Motion)?;
     let keys = match field(f, 0, "Motion")? {
         Value::Vec(items) | Value::Array(items) => items
             .iter()
@@ -737,7 +738,7 @@ pub(crate) fn decode_loop_spec(
     program: &Program,
     v: &Value,
 ) -> Result<LoopSpec, Trap> {
-    let f = std.fields(v, StdTy::Loop)?;
+    let f = &*std.fields(v, StdTy::Loop)?;
     let audio = decode_asset(field(f, 0, "Loop")?)?;
     Ok(LoopSpec {
         audio,
@@ -752,7 +753,7 @@ pub(crate) fn decode_sound(
     program: &Program,
     v: &Value,
 ) -> Result<SoundSpec, Trap> {
-    let f = std.fields(v, StdTy::Sound)?;
+    let f = &*std.fields(v, StdTy::Sound)?;
     let audio = decode_asset(field(f, 0, "Sound")?)?;
     Ok(SoundSpec {
         audio,
@@ -765,21 +766,22 @@ pub(crate) fn decode_sound(
 }
 
 pub(crate) fn decode_audio_fade(std: &StdTypes, v: &Value) -> Result<AudioFade, Trap> {
-    let f = std.fields(v, StdTy::AudioFade)?;
+    let f = &*std.fields(v, StdTy::AudioFade)?;
     Ok(AudioFade {
         fade_out_ms: decode_duration_ms(std, field(f, 0, "AudioFade")?)?,
         fade_in_ms: decode_duration_ms(std, field(f, 1, "AudioFade")?)?,
         overlap: decode_bool(field(f, 2, "AudioFade")?)?,
-        curve: match f.get(3) {
-            Some(curve) => unit_variant(std, curve, StdTy::FadeCurve, FadeCurve::from_index)?,
-            // A game built before `AudioFade` had a curve.
-            None => FadeCurve::Exponential,
-        },
+        curve: unit_variant(
+            std,
+            field(f, 3, "AudioFade")?,
+            StdTy::FadeCurve,
+            FadeCurve::from_index,
+        )?,
     })
 }
 
 pub(crate) fn decode_movie(std: &StdTypes, v: &Value) -> Result<MovieSpec, Trap> {
-    let f = std.fields(v, StdTy::Movie)?;
+    let f = &*std.fields(v, StdTy::Movie)?;
     Ok(MovieSpec {
         video: decode_asset(field(f, 0, "Movie")?)?,
         looping: decode_bool(field(f, 1, "Movie")?)?,
@@ -787,7 +789,7 @@ pub(crate) fn decode_movie(std: &StdTypes, v: &Value) -> Result<MovieSpec, Trap>
 }
 
 pub(crate) fn decode_volume(std: &StdTypes, v: &Value) -> Result<Volume, Trap> {
-    let f = std.fields(v, StdTy::Volume)?;
+    let f = &*std.fields(v, StdTy::Volume)?;
     Ok(Volume {
         level: int_field(f, 0, "Volume", "level")?,
         muted: decode_bool(field(f, 1, "Volume")?)?,

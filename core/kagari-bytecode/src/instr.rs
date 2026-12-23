@@ -185,6 +185,8 @@ pub enum Instr {
         count: u16,
         func: FuncId,
     },
+    /// 0x64 `HASIMP a=dst, x=ImportId`: whether the engine provides the (optional) import.
+    HasImport { dst: Reg, import: ImportId },
     /// 0x71 `RAND a=dst, x = kind (bits 32-39) | index (bits 0-31)`.
     Rand { dst: Reg, domain: RandDomain },
     /// 0x72 `STEP a=dst, b=step record, x=step id`. The step id is the step's ordinal among
@@ -356,6 +358,7 @@ impl Instr {
             Instr::CallImp { .. } => 0x61,
             Instr::CallVal { .. } => 0x62,
             Instr::Closure { .. } => 0x63,
+            Instr::HasImport { .. } => 0x64,
             Instr::Rand { .. } => 0x71,
             Instr::Step { .. } => 0x72,
             Instr::Tuple { .. } => 0x80,
@@ -425,6 +428,7 @@ impl Instr {
             Instr::CallImp { .. } => "CALLIMP",
             Instr::CallVal { .. } => "CALLVAL",
             Instr::Closure { .. } => "CLOSURE",
+            Instr::HasImport { .. } => "HASIMP",
             Instr::Step { .. } => "STEP",
             Instr::Rand { .. } => "RAND",
             Instr::Tuple { .. } => "TUPLE",
@@ -468,6 +472,7 @@ impl Instr {
             | Instr::CallImp { .. }
             | Instr::CallVal { .. }
             | Instr::Closure { .. }
+            | Instr::HasImport { .. }
             | Instr::Rand { .. }
             | Instr::Step { .. }
             | Instr::Repeat { .. }
@@ -569,6 +574,7 @@ impl Instr {
             | Instr::Bool { dst, .. }
             | Instr::Int { dst, .. }
             | Instr::Func { dst, .. }
+            | Instr::HasImport { dst, .. }
             | Instr::Rand { dst, .. }
             | Instr::RefStatic { dst, .. }
             | Instr::VecNew { dst }
@@ -717,6 +723,7 @@ impl Instr {
                 count,
                 func,
             } => (w(dst, captures, count), Some(u64::from(func.0))),
+            Instr::HasImport { dst, import } => (w(dst, 0, 0), Some(u64::from(import.0))),
             Instr::Rand { dst, domain } => {
                 let x = match domain {
                     RandDomain::Enum(ty) => pair(ty.0, 0),
@@ -872,6 +879,10 @@ impl Instr {
                 captures: b,
                 count: c,
                 func: FuncId(id32(x()?)?),
+            },
+            0x64 => Instr::HasImport {
+                dst: a,
+                import: ImportId(id32(x()?)?),
             },
             0x71 => {
                 let x = x()?;

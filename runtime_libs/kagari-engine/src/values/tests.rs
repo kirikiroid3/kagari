@@ -46,7 +46,7 @@ fn std_table_matches_the_compiled_std() {
 fn std_types_resolve_to_module_types() {
     let program = Program::load(&compile(STD_TYPES)).unwrap();
     let mut vm = Vm::new(program.clone());
-    let std = StdTypes::resolve(vm.types_mut());
+    let std = StdTypes::resolve(vm.types_mut(), &program).unwrap();
     let option = program.find_type("std::Option").unwrap();
     assert_eq!(std.ty(StdTy::Option), AdtTy::Module(option));
     let some = std.some(kagari_vm::Value::Int(3));
@@ -58,21 +58,19 @@ fn std_types_resolve_to_module_types() {
 }
 
 #[test]
-fn audio_fades_decode_with_and_without_a_curve() {
+fn audio_fades_decode_their_curve() {
     use kagari_vm::Value;
     let program = Program::load(&compile(STD_TYPES)).unwrap();
-    let mut vm = Vm::new(program);
-    let std = StdTypes::resolve(vm.types_mut());
-    let curve = |curve: Option<u32>| {
+    let mut vm = Vm::new(program.clone());
+    let std = StdTypes::resolve(vm.types_mut(), &program).unwrap();
+    let curve = |variant: u32| {
         let ms = |n| std.make(StdTy::Duration, 0, vec![Value::Int(n)]);
-        let mut fields = vec![ms(1), ms(2), Value::Bool(true)];
-        fields.extend(curve.map(|variant| std.unit(StdTy::FadeCurve, variant)));
+        let curve = std.unit(StdTy::FadeCurve, variant);
+        let fields = vec![ms(1), ms(2), Value::Bool(true), curve];
         decode_audio_fade(&std, &std.make(StdTy::AudioFade, 0, fields)).map(|fade| fade.curve)
     };
-    assert_eq!(curve(Some(0)).unwrap(), FadeCurve::ConstantPower);
-    assert_eq!(curve(Some(1)).unwrap(), FadeCurve::ConstantGain);
-    assert_eq!(curve(Some(2)).unwrap(), FadeCurve::Exponential);
-    assert!(curve(Some(3)).is_err());
-    // A game built before `AudioFade` had a curve.
-    assert_eq!(curve(None).unwrap(), FadeCurve::Exponential);
+    assert_eq!(curve(0).unwrap(), FadeCurve::ConstantPower);
+    assert_eq!(curve(1).unwrap(), FadeCurve::ConstantGain);
+    assert_eq!(curve(2).unwrap(), FadeCurve::Exponential);
+    assert!(curve(3).is_err());
 }

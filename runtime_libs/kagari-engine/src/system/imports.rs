@@ -11,13 +11,13 @@ use crate::{EngineState, HostCtx};
 import_table!(
     /// The `std::system` imports.
     SystemImport {
-        SettingGet = "std::system::Setting::get",
-        SettingSet = "std::system::Setting::set",
-        SettingInit = "std::system::setting",
-        SeenImage = "std::system::seen_image",
-        Heard = "std::system::heard",
-        Watched = "std::system::watched",
-        SetMusic = "std::system::set_music",
+        SettingGet = "std::system::Setting::get" fn(1),
+        SettingSet = "std::system::Setting::set" fn(2),
+        SettingInit = "std::system::setting" const(1),
+        SeenImage = "std::system::seen_image" fn(1),
+        Heard = "std::system::heard" fn(1),
+        Watched = "std::system::watched" fn(1),
+        SetMusic = "std::system::set_music" fn(2),
     }
 );
 

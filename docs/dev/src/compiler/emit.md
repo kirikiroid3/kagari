@@ -70,7 +70,9 @@ flowchart LR
 | `strings` | `string` | Paths, names, text: interned on first use |
 | `types` | `type_id` | Every ADT the code or a constant mentions: path, `is_enum`, variant names, field names (`None` for positional) |
 | `int_types` | `int_type` | `(lo, hi, bits, signed)` of every integer type an instruction checks against; entry 0 is always `i128` |
-| `imports` | `import` | Host functions: std path, kind (`fn`, `const fn`, instant), parameter count (`self` included; `std::ui::slider` + 2) |
+| `imports` | `import` | Host functions: std path, current revision (`kagari_std::revision`), kind (`fn`, `const fn`, instant), parameter count (`self` included; `std::ui::slider` + 2) |
+| `features` | `Emitter::new` | `kagari_std::FEATURES`, all required ([Compatibility](../std/builtins.md#compatibility)) |
+| `producer` | `Emitter::new` | The toolchain version |
 | `assets` | `asset` | Kind and path of every asset a constant or `asset("…")` names, relative to the asset root (system fonts under `system-fonts/`, std assets under `std/`); `Build::asset_files` holds the source file of each, `Build::shader_roles` the `ShaderRole` of each shader (one entry per role a file is used as) |
 | `constants` | `constant`, `text` | Every non-immediate value; children interned first, so a constant refers only to lower indices |
 | `statics` | `statics` | Game story variables, then the `Setting`/`Meta` handles of the game and std, each with its initial value |

@@ -105,12 +105,12 @@ fn instant() -> Tween {
 pub(crate) fn decode_paint(ctx: &mut HostCtx, v: &Value) -> Result<Paint, Trap> {
     let std = &ctx.state.std;
     let (variant, fields) = std.variant(v, StdTy::Paint)?;
-    let paint = match (variant, fields) {
+    let paint = match (variant, &*fields) {
         (0, []) => Paint::None,
         (1, [c]) => Paint::Color(color_premul_linear(decode_color(std, c)?)),
         (2, [image]) => Paint::Image(decode_asset(image)?),
         (3, [image, insets]) => {
-            let f = std.fields(insets, StdTy::Insets)?;
+            let f = &*std.fields(insets, StdTy::Insets)?;
             let mut out = [0.0f32; 4];
             for (slot, field) in out.iter_mut().zip(f) {
                 *slot = decode_int::<i32>(field, "Insets", "inset")? as f32;

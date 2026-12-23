@@ -3,8 +3,11 @@
 
 use crate::instr::Instr;
 
-/// The 16-byte header: `\0\0\0\0KAGARI\0\0V000`.
-pub const MAGIC: [u8; 16] = *b"\0\0\0\0KAGARI\0\0V000";
+/// The 16-byte header `encode` writes: `\0\0\0\0KAGARI\0\0V001`.
+pub const MAGIC: [u8; 16] = *b"\0\0\0\0KAGARI\0\0V001";
+
+/// The header of the frozen format Kagari 0.1 to 0.4 wrote, which `decode` still reads.
+pub const MAGIC_V000: [u8; 16] = *b"\0\0\0\0KAGARI\0\0V000";
 
 /// An absent index in the file.
 pub const NONE: u32 = u32::MAX;
@@ -52,9 +55,11 @@ pub struct Module {
     pub functions: Vec<Function>,
     pub options: Options,
     pub debug: Option<Debug>,
+    /// The version of the Kagari toolchain that wrote the module.
+    pub producer: Option<String>,
 }
 
-/// An engine extension the module uses.
+/// A named engine behaviour the module was built for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Feature {
     pub name: StrId,
@@ -160,9 +165,13 @@ impl FnKind {
 pub struct Import {
     /// The std path, e.g. `std::narrative::Meta::write`.
     pub path: StrId,
+    /// Which behaviour of `path`: `(path, rev)` never changes its meaning.
+    pub rev: u16,
     /// Never [`FnKind::Scene`].
     pub kind: FnKind,
     pub params: u16,
+    /// An engine that lacks an optional import still loads the module; `HASIMP` tells.
+    pub optional: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

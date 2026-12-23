@@ -204,7 +204,7 @@ fn enter_step(ctx: &mut HostCtx, vm: &mut Vm, record: Value, step: StepId) -> Re
         pushed = true;
         let text_start = game.screen.text_start_ms();
         game.reveal = RevealRun::new(
-            RevealPlan::build(text.as_ref(), speeds),
+            RevealPlan::build(&state.std, text.as_ref(), speeds),
             t.saturating_add(u64::from(text_start)),
         );
         game.current = Current::Say(SayStep {

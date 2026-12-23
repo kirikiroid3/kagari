@@ -277,6 +277,12 @@ uploading: `cargo publish --workspace --dry-run`.
 3. Check the workflow run: both artifacts, the `latest` pointers and the `nix/stable.json` commit
    on `main`.
 4. Publish the crates: `cargo publish --workspace` ([Crates](#crates)).
+5. Add the release's bytecode fixtures: build the sources in
+   `runtime_libs/kagari-engine/tests/fixtures/releases/` that cover what the release added to std
+   with the *released* `kagari`, commit `main.kix` and the resulting `game.kagari` as
+   `main.kagari` under `releases/<version>/<name>/`, and add them to `src/tests/compat.rs` with
+   the log the released engine gives. Fixtures of earlier releases are never rebuilt
+   ([Compatibility](../std/builtins.md#compatibility)).
 
 **Invariants**
 

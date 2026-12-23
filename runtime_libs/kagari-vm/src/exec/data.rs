@@ -386,6 +386,7 @@ pub(super) fn exec(
         | Instr::Call { .. }
         | Instr::CallImp { .. }
         | Instr::CallVal { .. }
+        | Instr::HasImport { .. }
         | Instr::Step { .. }
         | Instr::Rand { .. }
         | Instr::RefStatic { .. } => Err(fault()),

@@ -131,7 +131,7 @@ pub(crate) fn decode_bindings(std: &StdTypes, v: &Value) -> Result<Vec<Binding>,
 fn decode_binding(std: &StdTypes, v: &Value) -> Result<Binding, String> {
     let malformed = |_| "`System::bindings` holds a malformed binding".to_owned();
     let fields = std.fields(v, StdTy::Binding).map_err(malformed)?;
-    let [input, action] = fields else {
+    let [input, action] = &*fields else {
         return Err("`System::bindings` holds a malformed binding".to_owned());
     };
     Ok(Binding {
@@ -143,7 +143,7 @@ fn decode_binding(std: &StdTypes, v: &Value) -> Result<Binding, String> {
 fn decode_input(std: &StdTypes, v: &Value) -> Result<BindInput, String> {
     let unknown = || UNKNOWN_INPUT.to_owned();
     let (variant, fields) = std.variant(v, StdTy::Input).map_err(|_| unknown())?;
-    let [inner] = fields else {
+    let [inner] = &*fields else {
         return Err(unknown());
     };
     let (index, t) = match variant {
@@ -171,7 +171,7 @@ fn decode_input(std: &StdTypes, v: &Value) -> Result<BindInput, String> {
 fn decode_action(std: &StdTypes, v: &Value) -> Result<Action, String> {
     let malformed = || "`System::bindings` holds an unknown action".to_owned();
     let (variant, fields) = std.variant(v, StdTy::Action).map_err(|_| malformed())?;
-    Ok(match (variant, fields) {
+    Ok(match (variant, &*fields) {
         (0, []) => Action::Advance,
         (1, []) => Action::HoldSkip,
         (2, []) => Action::ToggleSkip,

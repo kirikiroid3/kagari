@@ -43,7 +43,7 @@ Develop Guide (`docs/dev/src/`):
   `SystemState::replaying`, nothing persistent or audible happens. Layout change → bump the save
   `version` and keep a `Divergence` for old versions.
 - **Trust boundary.** Bytecode is untrusted. Imports are bound by std path at boot (unknown path →
-  `BootError::UnsupportedImport`); no native code from game data. No Rust panic on any input: the
+  `BootError::Unsupported`); no native code from game data. No Rust panic on any input: the
   crates deny `unwrap`, `expect`, `panic!` and unchecked arithmetic. Game errors are `Trap`s →
   Crashed state; expected failures (divergence, unreadable store, missing archive) are values or
   logged fallbacks.

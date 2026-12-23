@@ -336,6 +336,10 @@ fn step(
                 }
             }
         }
+        Instr::HasImport { dst, import } => {
+            set(&mut frame.regs, dst, Value::Bool(host.has_import(import)))?;
+            advance(frame)?;
+        }
         Instr::Step { record, id, .. } => {
             if story.is_none() {
                 return Err(Trap::new(TrapKind::KindMismatch));

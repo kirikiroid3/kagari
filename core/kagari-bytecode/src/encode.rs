@@ -17,6 +17,7 @@ pub(crate) mod id {
     pub const FUNCTIONS: u16 = 0x09;
     pub const OPTIONS: u16 = 0x0A;
     pub const DEBUG: u16 = 0x80;
+    pub const PRODUCER: u16 = 0x81;
     /// The critical sections every module has, in order.
     pub const REQUIRED: [u16; 10] = [
         STRINGS, FEATURES, TYPES, INT_TYPES, IMPORTS, ASSETS, CONSTANTS, STATICS, FUNCTIONS,
@@ -67,7 +68,8 @@ impl Writer {
     }
 }
 
-/// Encodes `module`. Every critical section is written; Debug only when `module.debug` is set.
+/// Encodes `module` as `V001`. Every critical section is written; Debug and Producer only when
+/// `module` has them.
 pub fn encode(module: &Module) -> Vec<u8> {
     let mut file = Writer::default();
     file.out.extend_from_slice(&MAGIC);
@@ -126,8 +128,12 @@ pub fn encode(module: &Module) -> Vec<u8> {
         w.len(module.imports.len());
         for i in &module.imports {
             w.u32(i.path.0);
-            w.u16(u16::from(i.kind.code()));
+            w.u16(i.rev);
             w.u16(i.params);
+            w.u8(i.kind.code());
+            w.u8(u8::from(i.optional));
+            w.u16(0);
+            w.u32(0);
         }
     });
     section(id::ASSETS, &|w| {
@@ -185,6 +191,11 @@ pub fn encode(module: &Module) -> Vec<u8> {
                     w.u32(offset);
                 }
             }
+        });
+    }
+    if let Some(producer) = &module.producer {
+        section(id::PRODUCER, &|w| {
+            w.out.extend_from_slice(producer.as_bytes())
         });
     }
     file.out

@@ -72,5 +72,7 @@ pub struct HostFn {
 /// The engine: imports and host functions.
 pub trait Host {
     fn import(&mut self, vm: &mut Vm, import: ImportId, args: Vec<Value>) -> Result<Value, Trap>;
+    /// Whether the engine provides `import`; only an optional import can be missing.
+    fn has_import(&self, import: ImportId) -> bool;
     fn call_host_fn(&mut self, vm: &mut Vm, f: &HostFn, args: Vec<Value>) -> Result<Value, Trap>;
 }

@@ -356,9 +356,9 @@ fn timestamp_value(std: &StdTypes, t: Timestamp) -> Value {
 import_table!(
     /// The `std::system::saves` imports.
     SavesImport {
-        Info = "std::system::saves::info",
-        Delete = "std::system::saves::delete",
-        Describe = "std::system::saves::Divergence::describe",
+        Info = "std::system::saves::info" fn(1),
+        Delete = "std::system::saves::delete" fn(1),
+        Describe = "std::system::saves::Divergence::describe" fn(1),
     }
 );
 

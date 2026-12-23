@@ -18,7 +18,7 @@ mod verify;
 #[cfg(test)]
 mod tests;
 
-pub use decode::{DecodeError, decode};
+pub use decode::{DecodeError, decode, producer};
 pub use disasm::disassemble;
 pub use encode::encode;
 pub use instr::{
@@ -27,7 +27,7 @@ pub use instr::{
 };
 pub use module::{
     AdtType, Asset, AssetId, AssetKind, ConstId, Constant, Debug, Feature, FnDebug, FnFlags,
-    FnKind, FuncId, Function, Import, ImportId, IntType, IntTypeId, MAGIC, Module, NONE, Options,
-    Static, StaticId, StaticKind, StrId, TypeId, Variant,
+    FnKind, FuncId, Function, Import, ImportId, IntType, IntTypeId, MAGIC, MAGIC_V000, Module,
+    NONE, Options, Static, StaticId, StaticKind, StrId, TypeId, Variant,
 };
 pub use verify::{VerifyError, VerifyErrorKind, verify, verify_code};

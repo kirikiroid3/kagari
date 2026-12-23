@@ -115,6 +115,10 @@ pub enum VerifyErrorKind {
     SceneOnly {
         instr: &'static str,
     },
+    /// HASIMP outside a `fn`.
+    FnOnly {
+        caller: FnKind,
+    },
     /// REFSTAT outside a scene or instant procedure.
     StoryOnly {
         caller: FnKind,
@@ -199,6 +203,9 @@ impl fmt::Display for VerifyErrorKind {
                 callee.name()
             ),
             VerifyErrorKind::SceneOnly { instr } => write!(f, "{instr} outside a scene"),
+            VerifyErrorKind::FnOnly { caller } => {
+                write!(f, "HASIMP in a {} function", caller.name())
+            }
             VerifyErrorKind::StoryOnly { caller } => {
                 write!(f, "REFSTAT in a {} function", caller.name())
             }
@@ -540,6 +547,14 @@ fn instruction(m: &Module, f: &Function, instr: &Instr) -> Result<(), VerifyErro
                     params: callee.params,
                     count,
                 });
+            }
+        }
+        Instr::HasImport { import, .. } => {
+            in_range("import", import.0, m.imports.len())?;
+            // What the runtime supports must not reach the story or const evaluation: a save
+            // replays, and the analysis holds, on every runtime.
+            if f.kind != FnKind::Fn {
+                return Err(VerifyErrorKind::FnOnly { caller: f.kind });
             }
         }
         Instr::Step { .. } => scene_only()?,

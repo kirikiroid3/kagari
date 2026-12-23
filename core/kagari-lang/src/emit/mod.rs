@@ -17,9 +17,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use kagari_bytecode::{
-    AdtType, Asset, AssetId, AssetKind as BcAssetKind, ConstId, Constant, Debug, FnDebug, FnFlags,
-    FnKind as BcFnKind, FuncId, Function, Import, ImportId, IntType, IntTypeId, Module, Options,
-    Static, StaticId, StaticKind, StrId, TypeId, Variant, encode, verify, verify_code,
+    AdtType, Asset, AssetId, AssetKind as BcAssetKind, ConstId, Constant, Debug, Feature, FnDebug,
+    FnFlags, FnKind as BcFnKind, FuncId, Function, Import, ImportId, IntType, IntTypeId, Module,
+    Options, Static, StaticId, StaticKind, StrId, TypeId, Variant, encode, verify, verify_code,
     word_offsets,
 };
 use kagari_debug::{DebugInfo, FunctionDebug, StaticDebug};
@@ -324,6 +324,7 @@ impl<'db> Emitter<'db> {
                 options: Options {
                     max_call_depth: program.options(db).recursion_depth,
                 },
+                producer: Some(crate::cache::TOOLCHAIN_VERSION.to_owned()),
                 ..Module::default()
             },
             strings: FxHashMap::default(),
@@ -344,6 +345,13 @@ impl<'db> Emitter<'db> {
             diagnostics: Vec::new(),
         };
         emitter.int_type(IntType::I128);
+        for name in kagari_std::FEATURES {
+            let name = emitter.string(name);
+            emitter.module.features.push(Feature {
+                name,
+                required: true,
+            });
+        }
         emitter
     }
 
@@ -419,6 +427,7 @@ impl<'db> Emitter<'db> {
             return *id;
         }
         let path = paths::assoc_path(self.db, self.maps, item);
+        let rev = kagari_std::revision(&path);
         let path = self.string(&path);
         let (kind, params) = match self.sigs.fn_sig(item) {
             Some(sig) => (
@@ -438,7 +447,13 @@ impl<'db> Emitter<'db> {
             params
         };
         let id = ImportId(index(self.module.imports.len()));
-        self.module.imports.push(Import { path, kind, params });
+        self.module.imports.push(Import {
+            path,
+            rev,
+            kind,
+            params,
+            optional: false,
+        });
         self.imports.insert(item, id);
         id
     }

@@ -146,11 +146,11 @@ pub enum AudioCommand {
 import_table!(
     /// The `#[builtin]` methods of `std::screen::audio`.
     AudioImport {
-        Get = "std::screen::audio::Channel::get",
-        Change = "std::screen::audio::Channel::change",
-        Stop = "std::screen::audio::Channel::stop",
-        Volume = "std::screen::audio::Channel::volume",
-        FadeApplyAnimation = "std::screen::audio::ChannelChange::apply_animation",
+        Get = "std::screen::audio::Channel::get" const(1),
+        Change = "std::screen::audio::Channel::change" const(2),
+        Stop = "std::screen::audio::Channel::stop" const(1),
+        Volume = "std::screen::audio::Channel::volume" const(1),
+        FadeApplyAnimation = "std::screen::audio::ChannelChange::apply_animation" const(2),
     }
 );
 

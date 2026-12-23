@@ -8,9 +8,16 @@ use crate::encode::id;
 use crate::instr::{Instr, InstrError, Label};
 use crate::module::{
     AdtType, Asset, AssetId, AssetKind, ConstId, Constant, Debug, Feature, FnDebug, FnFlags,
-    FnKind, FuncId, Function, Import, IntType, MAGIC, Module, NONE, Options, Static, StaticId,
-    StaticKind, StrId, TypeId, Variant,
+    FnKind, FuncId, Function, Import, IntType, MAGIC, MAGIC_V000, Module, NONE, Options, Static,
+    StaticId, StaticKind, StrId, TypeId, Variant,
 };
+
+/// The format versions `decode` reads. They differ only in the import record.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Version {
+    V000,
+    V001,
+}
 
 /// Why a file does not decode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,7 +54,7 @@ impl fmt::Display for DecodeError {
         match self {
             DecodeError::BadMagic => f.write_str("not a .kagari file (bad magic)"),
             DecodeError::UnsupportedVersion => {
-                f.write_str("unsupported .kagari format version (expected V000)")
+                f.write_str("unsupported .kagari format version (expected V000 or V001)")
             }
             DecodeError::Truncated => f.write_str("the file is truncated"),
             DecodeError::SectionOrder => f.write_str("sections are not in ascending id order"),
@@ -175,6 +182,27 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// The Producer section of a `.kagari` file, for the error about a file that does not decode:
+/// it reads files of any version, and `None` stands for everything it cannot find.
+pub fn producer(bytes: &[u8]) -> Option<String> {
+    if bytes.get(..12) != MAGIC.get(..12) {
+        return None;
+    }
+    let mut r = Reader::new(bytes);
+    r.take(16).ok()?;
+    while r.pos < bytes.len() {
+        let id = r.u16().ok()?;
+        r.take(6).ok()?;
+        let len = r.count().ok()?;
+        let payload = r.take(len).ok()?;
+        r.pad().ok()?;
+        if id == id::PRODUCER {
+            return std::str::from_utf8(payload).ok().map(str::to_owned);
+        }
+    }
+    None
+}
+
 /// Decodes a `.kagari` file. Unknown ancillary sections are skipped and their data dropped.
 pub fn decode(bytes: &[u8]) -> Result<Module, DecodeError> {
     let prefix = bytes.get(..12).unwrap_or(bytes);
@@ -182,9 +210,13 @@ pub fn decode(bytes: &[u8]) -> Result<Module, DecodeError> {
         return Err(DecodeError::BadMagic);
     }
     let header = bytes.get(..16).ok_or(DecodeError::Truncated)?;
-    if header != MAGIC {
+    let version = if header == MAGIC {
+        Version::V001
+    } else if header == MAGIC_V000 {
+        Version::V000
+    } else {
         return Err(DecodeError::UnsupportedVersion);
-    }
+    };
 
     // Split the file into sections.
     let mut r = Reader::new(bytes);
@@ -200,11 +232,11 @@ pub fn decode(bytes: &[u8]) -> Result<Module, DecodeError> {
         if sections.last().is_some_and(|&(last, _)| id <= last) {
             return Err(DecodeError::SectionOrder);
         }
-        let known = id::REQUIRED.contains(&id) || id == id::DEBUG;
+        let known = id::REQUIRED.contains(&id) || id == id::DEBUG || id == id::PRODUCER;
         if !known && id < 0x80 {
             return Err(DecodeError::UnknownCriticalSection(id));
         }
-        // Section flags and the reserved word must be zero in this version.
+        // Section flags and the reserved word must be zero in every version so far.
         if flags != 0 || reserved != 0 {
             return Err(DecodeError::NonZeroPadding);
         }
@@ -230,16 +262,21 @@ pub fn decode(bytes: &[u8]) -> Result<Module, DecodeError> {
         features: features(required(id::FEATURES)?)?,
         types: types(required(id::TYPES)?)?,
         int_types: int_types(required(id::INT_TYPES)?)?,
-        imports: imports(required(id::IMPORTS)?)?,
+        imports: imports(required(id::IMPORTS)?, version)?,
         assets: assets(required(id::ASSETS)?)?,
         constants: constants(required(id::CONSTANTS)?)?,
         statics: statics(required(id::STATICS)?)?,
         functions: functions(required(id::FUNCTIONS)?)?,
         options: options(required(id::OPTIONS)?)?,
         debug: None,
+        producer: None,
     };
     if let Some(r) = section(id::DEBUG) {
         module.debug = Some(debug(r, module.functions.len())?);
+    }
+    if let Some(r) = section(id::PRODUCER) {
+        let text = std::str::from_utf8(r.bytes).map_err(|_| DecodeError::BadUtf8)?;
+        module.producer = Some(text.to_owned());
     }
     Ok(module)
 }
@@ -319,13 +356,41 @@ fn fn_kind(code: u64) -> Result<FnKind, DecodeError> {
         .ok_or(DecodeError::BadTag)
 }
 
-fn imports(mut r: Reader<'_>) -> Result<Vec<Import>, DecodeError> {
+fn imports(mut r: Reader<'_>, version: Version) -> Result<Vec<Import>, DecodeError> {
     let mut out = Vec::new();
     for _ in 0..r.count()? {
         let path = StrId(r.u32()?);
-        let kind = fn_kind(u64::from(r.u16()?))?;
+        if version == Version::V000 {
+            let kind = fn_kind(u64::from(r.u16()?))?;
+            let params = r.u16()?;
+            out.push(Import {
+                path,
+                rev: 0,
+                kind,
+                params,
+                optional: false,
+            });
+            continue;
+        }
+        let rev = r.u16()?;
         let params = r.u16()?;
-        out.push(Import { path, kind, params });
+        let kind = fn_kind(u64::from(r.u8()?))?;
+        let optional = match r.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(DecodeError::BadTag),
+        };
+        if r.u16()? != 0 {
+            return Err(DecodeError::NonZeroPadding);
+        }
+        r.zero32()?;
+        out.push(Import {
+            path,
+            rev,
+            kind,
+            params,
+            optional,
+        });
     }
     r.finish()?;
     Ok(out)

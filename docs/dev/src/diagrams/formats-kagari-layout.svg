@@ -12,7 +12,7 @@
 <text x="14" y="16" class="kg-s">file (offset 0)</text>
 <rect x="14" y="24" width="116" height="44" rx="4" class="kg-hl"/>
 <text x="72" y="43" class="kg-t kg-c">magic</text>
-<text x="72" y="59" class="kg-s kg-c">16 B, V000</text>
+<text x="72" y="59" class="kg-s kg-c">16 B, V001</text>
 <rect x="134" y="24" width="116" height="44" rx="4" class="kg-box"/>
 <text x="192" y="43" class="kg-t kg-c">Strings</text>
 <text x="192" y="59" class="kg-s kg-m kg-c">0x01</text>

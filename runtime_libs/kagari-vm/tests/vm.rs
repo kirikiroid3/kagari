@@ -188,6 +188,43 @@ fn integers_convert_to_decimal_exactly() {
     assert_eq!(int(&pair[1]), -7);
 }
 
+#[test]
+fn hasimp_asks_the_host() {
+    let has = HandFn::new(
+        "t::has",
+        0,
+        2,
+        vec![
+            Instr::HasImport {
+                dst: 0,
+                import: ImportId(0),
+            },
+            Instr::HasImport {
+                dst: 1,
+                import: ImportId(1),
+            },
+            Instr::Tuple {
+                dst: 0,
+                first: 0,
+                count: 2,
+            },
+            Instr::Ret { src: 0 },
+        ],
+    );
+    let program = hand(&[], &[("t::old", 0), ("t::new", 0)], vec![has], 16);
+    let has = func(&program, "t::has");
+    let mut host = TestHost {
+        missing: vec![ImportId(1)],
+        ..TestHost::default()
+    };
+    let value = Vm::new(program).call(&mut host, has, vec![]).unwrap();
+    assert!(matches!(
+        &value,
+        Value::Tuple(v) if matches!(v[..], [Value::Bool(true), Value::Bool(false)])
+    ));
+    assert!(host.calls.is_empty());
+}
+
 fn plain(value: &Value) -> &str {
     match value {
         Value::Text(Text::Plain(s)) => s,

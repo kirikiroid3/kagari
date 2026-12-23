@@ -9,13 +9,13 @@ use crate::saves;
 import_table!(
     /// The `std::system::nav` imports.
     NavImport {
-        Call = "std::system::nav::call",
-        Dialog = "std::system::nav::dialog",
-        Back = "std::system::nav::back",
-        Goto = "std::system::nav::goto",
-        Start = "std::system::nav::start",
-        Load = "std::system::nav::load",
-        Quit = "std::system::nav::quit",
+        Call = "std::system::nav::call" fn(1),
+        Dialog = "std::system::nav::dialog" fn(1),
+        Back = "std::system::nav::back" fn(0),
+        Goto = "std::system::nav::goto" fn(1),
+        Start = "std::system::nav::start" fn(3),
+        Load = "std::system::nav::load" fn(1),
+        Quit = "std::system::nav::quit" fn(0),
     }
 );
 

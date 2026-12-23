@@ -173,6 +173,10 @@ fn main_code() -> Vec<Instr> {
             count: 2,
             func: FuncId(3),
         },
+        Instr::HasImport {
+            dst: 0,
+            import: ImportId(1),
+        },
         Instr::Tuple {
             dst: 0,
             first: 1,
@@ -286,6 +290,7 @@ fn full() -> Module {
         "main.kis",                    // 20
         "ext.feature",                 // 21
         "crate::calc",                 // 22
+        "std::system::sync",           // 23
     ];
     let mut main = function(0, FnKind::Fn, 0, 8, main_code());
     main.flags.main = true;
@@ -383,11 +388,22 @@ fn full() -> Module {
             },
         ],
         int_types: vec![IntType::I128, U8, SMALL],
-        imports: vec![Import {
-            path: s(11),
-            kind: FnKind::Fn,
-            params: 2,
-        }],
+        imports: vec![
+            Import {
+                path: s(11),
+                rev: 0,
+                kind: FnKind::Fn,
+                params: 2,
+                optional: false,
+            },
+            Import {
+                path: s(23),
+                rev: 3,
+                kind: FnKind::Fn,
+                params: 0,
+                optional: true,
+            },
+        ],
         assets: vec![Asset {
             kind: AssetKind::Image,
             path: s(12),
@@ -485,6 +501,7 @@ fn full() -> Module {
                 FnDebug::default(),
             ],
         }),
+        producer: Some("9.9.9".to_owned()),
     }
 }
 
@@ -545,7 +562,7 @@ fn full_module_uses_every_opcode_and_tag() {
             )
         })
         .collect();
-    assert_eq!(known.len(), 76);
+    assert_eq!(known.len(), 77);
     assert_eq!(used, known);
     let tags: BTreeSet<u32> = m.constants.iter().map(Constant::tag).collect();
     assert_eq!(tags, (0..=16).collect());
@@ -573,10 +590,10 @@ fn roundtrip() {
     let m = full();
     assert_eq!(verify(&m), Ok(()));
     let bytes = encode(&m);
-    assert_eq!(&bytes[..16], b"\0\0\0\0KAGARI\0\0V000");
+    assert_eq!(&bytes[..16], b"\0\0\0\0KAGARI\0\0V001");
     assert_eq!(bytes.len() % 8, 0);
     let ids: Vec<u16> = sections(&bytes).iter().map(|s| s.0).collect();
-    assert_eq!(ids, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0x80]);
+    assert_eq!(ids, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0x80, 0x81]);
     assert_eq!(decode(&bytes), Ok(m.clone()));
 
     let mut bare = m;
@@ -597,14 +614,113 @@ fn rejects_bad_magic() {
 #[test]
 fn rejects_other_version() {
     let mut bytes = encode(&minimal());
-    bytes[12..16].copy_from_slice(b"V001");
+    bytes[12..16].copy_from_slice(b"V002");
     assert_eq!(decode(&bytes), Err(DecodeError::UnsupportedVersion));
+}
+
+/// `bytes` with the payload of section `id` replaced.
+fn with_section(bytes: &[u8], id: u16, payload: &[u8]) -> Vec<u8> {
+    let (_, start, end) = *sections(bytes).iter().find(|s| s.0 == id).unwrap();
+    let mut out = bytes[..start].to_vec();
+    out.extend(section_bytes(id, payload));
+    out.extend_from_slice(&bytes[end..]);
+    out
+}
+
+/// A `V000` file differs only in its 8-byte import records, which have no revision and flags.
+#[test]
+fn reads_v000() {
+    let mut m = full();
+    m.imports = vec![Import {
+        path: s(11),
+        rev: 0,
+        kind: FnKind::Fn,
+        params: 2,
+        optional: false,
+    }];
+    let mut imports = 1u64.to_le_bytes().to_vec();
+    imports.extend_from_slice(&11u32.to_le_bytes());
+    imports.extend_from_slice(&0u16.to_le_bytes());
+    imports.extend_from_slice(&2u16.to_le_bytes());
+    let mut bytes = with_section(&encode(&m), 0x05, &imports);
+    bytes[12..16].copy_from_slice(b"V000");
+    assert_eq!(decode(&bytes), Ok(m));
+    // The records are not interchangeable.
+    bytes[12..16].copy_from_slice(b"V001");
+    assert!(decode(&bytes).is_err());
+}
+
+#[test]
+fn rejects_unknown_import_flags_and_reserved_bytes() {
+    let m = full();
+    let bytes = encode(&m);
+    let (_, start, _) = *sections(&bytes).iter().find(|s| s.0 == 0x05).unwrap();
+    // The first record: path, rev, params, kind, flags, reserved.
+    let record = start + 16 + 8;
+    let patched = |at: usize, value: u8| {
+        let mut patched = bytes.clone();
+        patched[record + at] = value;
+        decode(&patched)
+    };
+    assert_eq!(patched(9, 2), Err(DecodeError::BadTag));
+    assert_eq!(patched(10, 1), Err(DecodeError::NonZeroPadding));
+    assert_eq!(patched(12, 1), Err(DecodeError::NonZeroPadding));
+}
+
+/// The producer is found in a file this decoder cannot read.
+#[test]
+fn producer_of_a_newer_file() {
+    let mut bytes = encode(&full());
+    assert_eq!(producer(&bytes).as_deref(), Some("9.9.9"));
+    bytes[12..16].copy_from_slice(b"V002");
+    assert_eq!(producer(&bytes).as_deref(), Some("9.9.9"));
+    assert_eq!(producer(&encode(&minimal())), None);
+    assert_eq!(producer(b"PNG"), None);
+    let cut = bytes.len() - 8;
+    assert_eq!(producer(&bytes[..cut]), None);
+}
+
+#[test]
+fn verify_allows_hasimp_only_in_fn() {
+    let has = |import| {
+        vec![
+            Instr::HasImport {
+                dst: 0,
+                import: ImportId(import),
+            },
+            Instr::Ret { src: 0 },
+        ]
+    };
+    let mut m = minimal();
+    m.imports.push(Import {
+        path: s(1),
+        rev: 0,
+        kind: FnKind::Fn,
+        params: 0,
+        optional: true,
+    });
+    m.functions[0].code = has(0);
+    assert_eq!(verify(&m), Ok(()));
+    m.functions[0].code = has(1);
+    assert!(matches!(
+        verify_kind(&m),
+        VerifyErrorKind::IndexOutOfRange {
+            table: "import",
+            ..
+        }
+    ));
+    m.functions[0].code = has(0);
+    for kind in [FnKind::Const, FnKind::Instant, FnKind::Scene] {
+        m.functions.truncate(1);
+        m.functions.push(function(1, kind, 0, 1, has(0)));
+        assert_eq!(verify_kind(&m), VerifyErrorKind::FnOnly { caller: kind });
+    }
 }
 
 #[test]
 fn rejects_unknown_critical_section() {
     let bytes = encode(&full());
-    let (_, debug_start, _) = *sections(&bytes).last().unwrap();
+    let (_, debug_start, _) = *sections(&bytes).iter().find(|s| s.0 == 0x80).unwrap();
     let mut patched = bytes[..debug_start].to_vec();
     patched.extend(section_bytes(0x0B, &[]));
     patched.extend_from_slice(&bytes[debug_start..]);
@@ -670,7 +786,7 @@ fn rejects_jump_into_two_word_instruction() {
 fn skips_unknown_ancillary_section() {
     let m = full();
     let mut bytes = encode(&m);
-    bytes.extend(section_bytes(0x81, &[1, 2, 3, 4, 5]));
+    bytes.extend(section_bytes(0x90, &[1, 2, 3, 4, 5]));
     assert_eq!(decode(&bytes), Ok(m));
 }
 
@@ -852,13 +968,15 @@ fn crate::Start [scene, entry] params=0 regs=2
         "  0032 INTDEC r0, r1\n",
         "  0047 CALLIMP r0, (r1, r2), std::narrative::Meta::write\n",
         "  0049 CLOSURE r4, (r1, r2), crate::main::{closure#0}\n",
-        "  0053 ADT r0, (r1, r2), crate::Point\n",
-        "  0055 ISVAR r0, r1, std::option::Option::Some\n",
+        "  0050 HASIMP r0, std::system::sync@3\n",
+        "  0054 ADT r0, (r1, r2), crate::Point\n",
+        "  0056 ISVAR r0, r1, std::option::Option::Some\n",
     ] {
         assert!(text.contains(line), "missing {line:?} in\n{text}");
     }
     assert!(text.ends_with(
         "import std::narrative::Meta::write [fn] params=2\n\
+         import std::system::sync@3 [fn, optional] params=0\n\
          static crate::SEEN [story] = true\n\
          options max_call_depth=2048\n"
     ));

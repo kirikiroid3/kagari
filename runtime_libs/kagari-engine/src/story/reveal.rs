@@ -8,6 +8,7 @@ use kagari_vm::{Text, Value};
 
 use crate::frame::Reveal;
 use crate::screen::runtime::MarkTimes;
+use crate::values::{StdTy, StdTypes, decode_duration_ms, decode_mark};
 
 /// The player's speed setting at step entry.
 #[derive(Clone, Copy, Debug)]
@@ -41,35 +42,15 @@ pub(crate) struct RevealPlan {
     marks: Vec<(u8, usize, u64)>,
 }
 
-struct Builder {
+struct Builder<'a> {
+    std: &'a StdTypes,
     speeds: Speeds,
     plan: RevealPlan,
     clock: u64,
     first_unit: u32,
 }
 
-/// The field `index` of an ADT value, unwrapped from `Option::Some`; `None` for `Option::None`.
-fn option_field(v: &Value, index: usize) -> Option<&Value> {
-    let Value::Adt(adt) = v else {
-        return None;
-    };
-    match adt.fields.get(index)? {
-        Value::Adt(opt) if opt.variant == 1 => opt.fields.first(),
-        _ => None,
-    }
-}
-
-fn duration_ms(v: &Value) -> u64 {
-    match v {
-        Value::Adt(adt) => match adt.fields.first() {
-            Some(Value::Int(ms)) => u64::try_from(*ms).unwrap_or(0),
-            _ => 0,
-        },
-        _ => 0,
-    }
-}
-
-impl Builder {
+impl Builder<'_> {
     fn unit_len(&self, speed: Speed) -> u64 {
         let player = u64::from(self.speeds.text_speed_ms);
         match speed {
@@ -122,34 +103,37 @@ impl Builder {
             }
             Text::Effect(p) => {
                 let (base, eff) = (&p.0, &p.1);
-                if let Some(Value::Adt(pause)) = option_field(eff, 9) {
-                    match pause.variant {
+                let std = self.std;
+                let fields = std.fields(eff, StdTy::TextEffect).unwrap_or_default();
+                // Field `index` in the engine's layout, when it is `Some`.
+                let field = |index: usize| std.option(fields.get(index)?).ok()?;
+                let duration = |v: &Value| decode_duration_ms(std, v).unwrap_or(0);
+                if let Some((variant, pause)) =
+                    field(9).and_then(|pause| std.variant(pause, StdTy::Pause).ok())
+                {
+                    match variant {
                         0 => {
-                            let d = pause.fields.first().map_or(0, duration_ms);
-                            self.clock = self.clock.saturating_add(d);
+                            let d = pause.first().map_or(0, duration);
+                            self.clock = self.clock.saturating_add(u64::from(d));
                         }
                         _ => self.close_segment(),
                     }
                 }
-                if let Some(Value::Adt(mark)) = option_field(eff, 10)
-                    && let Some(Value::Int(n)) = mark.fields.first()
-                    && let Ok(n) = u8::try_from(*n)
+                if let Some(n) = field(10).and_then(|mark| decode_mark(std, mark).ok())
                     && !self.plan.marks.iter().any(|(m, _, _)| *m == n)
                 {
                     let segment = self.plan.segments.len();
                     self.plan.marks.push((n, segment, self.clock));
                 }
-                let speed = match option_field(eff, 8) {
-                    Some(Value::Adt(r)) => match (r.variant, r.fields.first()) {
+                let speed = match field(8).and_then(|r| std.variant(r, StdTy::Reveal).ok()) {
+                    Some((variant, r)) => match (variant, r.first()) {
                         (0, _) => Speed::Player,
-                        (1, Some(d)) => {
-                            Speed::PerChar(u32::try_from(duration_ms(d)).unwrap_or(u32::MAX))
-                        }
+                        (1, Some(d)) => Speed::PerChar(duration(d)),
                         (2, Some(Value::Decimal(x))) => Speed::Scaled(x.mantissa(), x.scale()),
                         (3, _) => Speed::Instant,
                         _ => speed,
                     },
-                    _ => speed,
+                    None => speed,
                 };
                 self.walk(base, speed);
             }
@@ -158,8 +142,9 @@ impl Builder {
 }
 
 impl RevealPlan {
-    pub fn build(text: Option<&Text>, speeds: Speeds) -> Rc<RevealPlan> {
+    pub fn build(std: &StdTypes, text: Option<&Text>, speeds: Speeds) -> Rc<RevealPlan> {
         let mut b = Builder {
+            std,
             speeds,
             plan: RevealPlan {
                 units: Vec::new(),
@@ -174,6 +159,19 @@ impl RevealPlan {
         }
         b.close_segment();
         Rc::new(b.plan)
+    }
+
+    /// The plan of no text: one empty segment.
+    fn empty() -> RevealPlan {
+        RevealPlan {
+            units: Vec::new(),
+            segments: vec![Segment {
+                first_unit: 0,
+                end_unit: 0,
+                end_ms: 0,
+            }],
+            marks: Vec::new(),
+        }
     }
 
     fn units(&self) -> u32 {
@@ -210,7 +208,7 @@ impl RevealRun {
 
     /// No units; every mark resolves to `at`.
     pub fn empty(at: u64) -> RevealRun {
-        RevealRun::new(RevealPlan::build(None, Speeds { text_speed_ms: 0 }), at)
+        RevealRun::new(Rc::new(RevealPlan::empty()), at)
     }
 
     pub fn units(&self) -> u32 {

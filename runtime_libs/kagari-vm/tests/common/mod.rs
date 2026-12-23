@@ -137,8 +137,10 @@ pub fn hand(
         .zip(import_paths)
         .map(|(&(_, params), path)| Import {
             path,
+            rev: 0,
             kind: FnKind::Fn,
             params,
+            optional: true,
         })
         .collect();
     for (f, path) in functions.into_iter().zip(fn_paths) {
@@ -177,12 +179,14 @@ pub fn hand(
 }
 
 /// Records imports; `t::reenter` calls `reenter_target` back through the VM, and `t::fresh`
-/// calls it `fresh_runs` times inside `Vm::with_fresh_budget`.
+/// calls it `fresh_runs` times inside `Vm::with_fresh_budget`. It has every import but those in
+/// `missing`.
 #[derive(Default)]
 pub struct TestHost {
     pub calls: Vec<(String, Vec<Value>)>,
     pub reenter_target: Option<FuncId>,
     pub fresh_runs: u32,
+    pub missing: Vec<ImportId>,
 }
 
 impl Host for TestHost {
@@ -207,6 +211,10 @@ impl Host for TestHost {
             });
         }
         Ok(Value::unit())
+    }
+
+    fn has_import(&self, import: ImportId) -> bool {
+        !self.missing.contains(&import)
     }
 
     fn call_host_fn(

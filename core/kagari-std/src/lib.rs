@@ -11,6 +11,23 @@
 /// Path of the std root module, relative to the std directory.
 pub const ROOT: &str = "mod.kis";
 
+/// The builtins whose behaviour changed after 0.4.0, by std path, with their current revision
+/// (`docs/dev/src/std/builtins.md`, "Compatibility"). The engine keeps every earlier revision
+/// for the games already built.
+const REVISIONS: &[(&str, u16)] = &[];
+
+/// The behaviours that belong to no single builtin and changed after 0.4.0: the features a
+/// game built with this std requires of the engine.
+pub const FEATURES: &[&str] = &[];
+
+/// The current revision of the builtin at `path`, e.g. `std::screen::Screen::empty`.
+pub fn revision(path: &str) -> u16 {
+    REVISIONS
+        .iter()
+        .find(|(p, _)| *p == path)
+        .map_or(0, |(_, rev)| *rev)
+}
+
 /// Declares `FILES` and `file` from one list, so that every listed path resolves.
 macro_rules! std_files {
     ($($path:literal),* $(,)?) => {

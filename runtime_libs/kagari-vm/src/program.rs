@@ -20,11 +20,7 @@ use crate::value::{Adt, AdtTy, Proj, Text, Value};
 pub enum LoadError {
     Decode(DecodeError),
     Verify(VerifyError),
-    /// A feature the module requires and this VM lacks.
-    RequiredFeature(String),
-    BadConstant {
-        index: u32,
-    },
+    BadConstant { index: u32 },
 }
 
 impl fmt::Display for LoadError {
@@ -32,12 +28,6 @@ impl fmt::Display for LoadError {
         match self {
             LoadError::Decode(e) => write!(f, "cannot decode the bytecode: {e}"),
             LoadError::Verify(e) => write!(f, "the bytecode does not verify: {e}"),
-            LoadError::RequiredFeature(name) => {
-                write!(
-                    f,
-                    "the bytecode requires the unsupported engine feature `{name}`"
-                )
-            }
             LoadError::BadConstant { index } => write!(f, "constant {index} is malformed"),
         }
     }
@@ -75,15 +65,11 @@ pub struct Program {
 }
 
 impl Program {
-    /// Decodes and verifies `bytes`, then precomputes what running needs.
+    /// Decodes and verifies `bytes`, then precomputes what running needs. The imports, std
+    /// types and features the module needs are the engine's to check.
     pub fn load(bytes: &[u8]) -> Result<Rc<Program>, LoadError> {
         let module = decode(bytes).map_err(LoadError::Decode)?;
         verify(&module).map_err(LoadError::Verify)?;
-        if let Some(feature) = module.features.iter().find(|f| f.required) {
-            return Err(LoadError::RequiredFeature(
-                string(&module, feature.name).to_owned(),
-            ));
-        }
         let constants = constants(&module)?;
         let mut functions = FxHashMap::default();
         for (index, function) in module.functions.iter().enumerate() {

@@ -9,24 +9,57 @@
 //! timeline, animation, the audio model, and the `Frame` draw list a renderer consumes. It has
 //! no platform dependencies: a [`Platform`] supplies storage, assets, time and thumbnails.
 
-/// An import enum: one variant per std path, with `from_path` and `path`.
+/// The kind of an `import_table!` row, as the std declaration spells it.
+macro_rules! import_kind {
+    (fn) => {
+        kagari_vm::FnKind::Fn
+    };
+    (const) => {
+        kagari_vm::FnKind::Const
+    };
+    (instant) => {
+        kagari_vm::FnKind::Instant
+    };
+}
+
+/// An import enum: one variant per std path and revision, with the kind and the parameter
+/// count (`self` included) of its std declaration. A row that changes behaviour gets a new
+/// variant, `Name = "path" @ rev kind(params)`, and the old one stays.
 macro_rules! import_table {
-    ($(#[$meta:meta])* $name:ident { $($variant:ident = $path:literal),* $(,)? }) => {
+    ($(#[$meta:meta])* $name:ident {
+        $($variant:ident = $path:literal $(@ $rev:literal)? $kind:ident($params:literal)),* $(,)?
+    }) => {
         $(#[$meta])*
         #[derive(Clone, Copy, PartialEq, Eq, Debug)]
         pub(crate) enum $name { $($variant),* }
 
         impl $name {
-            const ALL: &'static [($name, &'static str)] = &[$(($name::$variant, $path)),*];
+            /// By discriminant.
+            pub(crate) const ALL: &'static [($name, crate::host::ImportSig)] = &[$((
+                $name::$variant,
+                crate::host::ImportSig {
+                    path: $path,
+                    rev: 0 $(+ $rev)?,
+                    kind: import_kind!($kind),
+                    params: $params,
+                },
+            )),*];
 
-            /// The import whose std path is `path`.
-            pub fn from_path(path: &str) -> Option<$name> {
-                Self::ALL.iter().find(|(_, p)| *p == path).map(|(import, _)| *import)
+            /// Revision `rev` of the import whose std path is `path`.
+            pub fn find(path: &str, rev: u16) -> Option<$name> {
+                Self::ALL
+                    .iter()
+                    .find(|(_, sig)| sig.path == path && sig.rev == rev)
+                    .map(|(import, _)| *import)
+            }
+
+            pub fn sig(self) -> &'static crate::host::ImportSig {
+                &Self::ALL[self as usize].1
             }
 
             /// The std path of this import.
             pub fn path(self) -> &'static str {
-                Self::ALL.iter().find(|(import, _)| *import == self).map_or("", |(_, p)| p)
+                self.sig().path
             }
         }
     };
@@ -112,23 +145,46 @@ pub struct WindowState {
 /// Why the engine could not start.
 #[derive(Debug)]
 pub enum BootError {
-    Load(kagari_vm::LoadError),
+    Load {
+        error: kagari_vm::LoadError,
+        /// The Kagari version that built the game, when the file says.
+        producer: Option<String>,
+    },
+    /// The game needs `what` (an import, a std type, a feature), which this engine lacks.
+    Unsupported {
+        what: String,
+        producer: Option<String>,
+    },
     /// A trap during boot, rendered with `Trap::render`.
     Trap(String),
-    /// The path of an import no std module provides.
-    UnsupportedImport(String),
     Asset(String),
 }
 
+/// The version of this engine, which is the runtime's and the toolchain's.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 impl fmt::Display for BootError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            BootError::Load(error) => write!(f, "{error}"),
-            BootError::Trap(message) | BootError::Asset(message) => f.write_str(message),
-            BootError::UnsupportedImport(path) => write!(
+        let producer = match self {
+            BootError::Load { error, producer } => {
+                write!(f, "{error}")?;
+                producer
+            }
+            BootError::Unsupported { what, producer } => {
+                write!(
+                    f,
+                    "the game needs {what}, which this runtime does not provide"
+                )?;
+                producer
+            }
+            BootError::Trap(message) | BootError::Asset(message) => return f.write_str(message),
+        };
+        match producer {
+            Some(producer) if producer != VERSION => write!(
                 f,
-                "the bytecode imports `{path}`, which this runtime does not provide"
+                " (built with Kagari {producer}; this runtime is {VERSION})"
             ),
+            _ => Ok(()),
         }
     }
 }
@@ -139,7 +195,7 @@ impl std::error::Error for BootError {}
 /// both.
 pub(crate) struct EngineState {
     pub program: Rc<Program>,
-    pub std: values::StdTypes,
+    pub std: Rc<values::StdTypes>,
     pub assets: assets::AssetStore,
     /// The system font and style and the layout cache; the fonts live in `assets`.
     pub text: ui::text::TextSystem,
@@ -191,12 +247,17 @@ pub struct Engine {
 
 impl EngineState {
     /// A state over `program` before `main` ran.
-    pub(crate) fn new(vm: &mut Vm, program: Rc<Program>, bindings: host::Bindings) -> EngineState {
-        let std = values::StdTypes::resolve(vm.types_mut());
-        EngineState {
+    /// An error says what the program needs that this engine lacks.
+    pub(crate) fn new(
+        vm: &mut Vm,
+        program: Rc<Program>,
+        bindings: host::Bindings,
+    ) -> Result<EngineState, String> {
+        let std = Rc::new(values::StdTypes::resolve(vm.types_mut(), &program)?);
+        Ok(EngineState {
             assets: assets::AssetStore::new(program.clone()),
+            text: ui::text::TextSystem::new(std.clone()),
             std,
-            text: ui::text::TextSystem::new(),
             audio: audio::AudioModel::new(),
             system: system::SystemState::new(bindings, store::Stores::initial(&program)),
             ui: ui::UiState::new(),
@@ -204,7 +265,7 @@ impl EngineState {
             pending_nav: Vec::new(),
             debug: debug::DebugState::default(),
             program,
-        }
+        })
     }
 }
 
@@ -215,11 +276,19 @@ impl Engine {
         platform: &mut dyn Platform,
         now_ms: u64,
     ) -> Result<Engine, BootError> {
-        let program = Program::load(program_bytes).map_err(BootError::Load)?;
+        let program = Program::load(program_bytes).map_err(|error| BootError::Load {
+            error,
+            producer: kagari_bytecode::producer(program_bytes),
+        })?;
+        let unsupported = |what| BootError::Unsupported {
+            what,
+            producer: program.module().producer.clone(),
+        };
         let script_hash = script_hash(program_bytes);
         let mut vm = Vm::new(program.clone());
-        let bindings = host::Bindings::new(&program)?;
-        let mut state = EngineState::new(&mut vm, program.clone(), bindings);
+        let bindings = host::Bindings::new(&program).map_err(unsupported)?;
+        let mut state =
+            EngineState::new(&mut vm, program.clone(), bindings).map_err(unsupported)?;
         state.system.script_hash = script_hash;
         let mut ctx = HostCtx {
             state: &mut state,

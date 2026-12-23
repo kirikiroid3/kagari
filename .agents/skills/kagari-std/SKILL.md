@@ -36,12 +36,19 @@ description: Load when adding, removing, renaming or changing anything in core/k
   `pushdown fn`; visible state changes go through `Prop`/layers + `apply_animation`; explicit
   durations; pixels `i32`/`u32`, fractions `Decimal`, times `Duration`.
 - Names are ABI: import paths (`std::screen::Entity::position`), `BUILTINS` rows, `StdItems`
-  paths, `STD_ADTS` paths and **field order**, and save data (ADTs stored by type path +
-  variant name). Renames/reorders need all of them updated.
+  paths, `STD_ADTS` paths, variants and fields, and save data (ADTs stored by type path +
+  variant name). Renames need all of them updated.
+- **Built games keep their std** (`docs/dev/src/std/builtins.md`, "Compatibility"). Prefer
+  changing Kagari code: it is compiled into the game. A builtin that changes behaviour gets a new
+  revision (`REVISIONS` in `kagari-std/src/lib.rs` + a new `import_table!` row `@ rev`) and the
+  old one stays; a new struct field needs a `legacy_default` in `values/table.rs`; behaviour of
+  no single builtin needs a `FEATURES` name. A diff in the `std_abi` snapshot means one of these.
+- The engine reads and builds std values only through `StdTypes`, never by raw fields.
 - Every `const fn` builtin has an evaluator implementation (`every_const_builtin_is_known`).
 - Every builtin that can be emitted as CALLIMP (all `fn`/`pushdown fn` builtins except
   `push_step`/`rng_choose`, and `const fn` builtins without an intrinsic) has an engine import
-  with the same semantics as the evaluator. No test enumerates this: add one per new item.
+  with the same semantics as the evaluator (`import_tables_match_std` checks that the row exists
+  with the right kind and parameter count).
 
 ## Workflow: add or change a std item
 
@@ -73,7 +80,8 @@ description: Load when adding, removing, renaming or changing anything in core/k
 ```sh
 cargo test -p kagari-lang eval::           # const builtins, every_const_builtin_is_known
 cargo test -p kagari-lang                  # checker rules, diagnostics
-cargo test -p kagari-engine                # imports, std_table_matches_the_compiled_std
+cargo test -p kagari-lang --lib std_abi    # the ABI snapshot
+cargo test -p kagari-engine                # imports, std_table_matches_the_compiled_std, compat
 cargo test -p kagari-cli                   # build of the template project
 ```
 

@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod compat;
 mod debug;
 mod focus;
 mod movies;
@@ -157,6 +158,13 @@ impl Platform for TestPlatform {
     fn read_asset(&mut self, path: &str) -> std::io::Result<Option<Vec<u8>>> {
         if path.ends_with(".ttf") || path.ends_with(".otf") {
             return Ok(Some(TEST_FONT.to_vec()));
+        }
+        if path.ends_with(".png") {
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::new(4, 4)
+                .write_to(&mut out, image::ImageFormat::Png)
+                .unwrap();
+            return Ok(Some(out.into_inner()));
         }
         Ok(Some(Vec::new()))
     }

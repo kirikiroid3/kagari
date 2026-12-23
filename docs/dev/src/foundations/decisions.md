@@ -251,9 +251,32 @@ ordinary std code written in Kagari (`std::stage`, for example).
 **Consequences.**
 
 - `#[builtin]` outside std is `E1008`; a builtin with a body is `E1009`.
-- Renaming or moving a builtin breaks every compiled game: the engine binds imports by path at
-  boot and fails with `BootError::UnsupportedImport` for an unknown one.
+- Renaming or moving a builtin breaks every compiled game unless the engine keeps the old row: it
+  binds imports by path at boot and fails with `BootError::Unsupported` for an unknown one.
 - Details: [Builtins and the Host ABI](../std/builtins.md).
+
+### Built games keep the std they were built with {#std-compatibility}
+
+*Status: Implemented.*
+
+**Decision.** Bytecode records what it was built against, per item: a revision per imported
+builtin, the names of every std type's variants and fields, and required features for the rest.
+The engine keeps old revisions and legacy defaults; it refuses at boot what it lacks.
+
+**Why.** Std has to grow and change in minor releases while built games keep working. A
+capability query (like a CPU's) only helps a new game on an old runtime: an old game cannot ask
+about a change made after it was built. One std-wide level would make every new build need the
+newest runtime, even when it uses nothing new.
+
+**Consequences.**
+
+- Bytecode `V001`; `V000` is frozen and still loads with the behaviour of 0.4.0.
+- Every behaviour change of a builtin keeps code for the old one, until a format version that no
+  longer loads those games.
+- HASIMP and optional imports exist from the first `V001` runtime, because a runtime cannot
+  answer an instruction it does not know. Only `fn` code may use HASIMP, so the story never
+  depends on the runtime. No syntax emits them yet.
+- The rules and the tests behind them: [Compatibility](../std/builtins.md#compatibility).
 
 ### Builtin types are opaque handles {#opaque-handles}
 
@@ -282,8 +305,8 @@ raw memory to corrupt.
 
 **Consequences.**
 
-- `kagari_vm::Program::load` decodes, verifies (`kagari_bytecode::verify`) and rejects any
-  required feature it lacks; the engine then binds every import by std path.
+- `kagari_vm::Program::load` decodes and verifies (`kagari_bytecode::verify`); the engine then
+  refuses any required feature it lacks and binds every import by std path and revision.
 - The verifier checks indices, acyclic constants, register ranges, no fall-through, argument
   counts and the call rules of function kinds. Value types are not checked statically: values are
   tagged and a mismatch is a VM panic.
@@ -358,9 +381,8 @@ release builds. See [MIR](../compiler/mir.md#step-ids).
 
 **Consequences.**
 
-- Format change in place (pre-1.0): STEP is now opcode `0x72` with the id; `0x70` is retired and
-  never reused. Games must be rebuilt; the magic stays `V000`
-  ([Compatibility](../formats/kagari.md#compatibility)).
+- STEP is opcode `0x72` with the id; `0x70`, without it, was retired before the first release and
+  is never reused ([Compatibility](../formats/kagari.md#compatibility)).
 - Read flags written before are dropped once on load (they cannot be mapped reliably).
 - Instance paths carry fully qualified type arguments
   (`crate::Remember::<crate::day::Mood>`), so each monomorphized instance has its own unique,
@@ -404,9 +426,9 @@ of an extension is rejected by an engine that has a different one.
 
 - Nothing of this exists yet. The std component set is fixed (studios add no components; they
   extend `std` with `const fn` helpers, as `std::stage` does).
-- The bytecode reserves the Features section for required engine extensions. The compiler emits
-  none, and the VM rejects any module with a required feature
-  (`LoadError::RequiredFeature`).
+- The bytecode can name required engine extensions in its Features section, which already holds
+  the behaviours of std that belong to no single builtin. An engine refuses a module that
+  requires a feature it lacks.
 
 ### `native_v0` is frozen; new formats go to `native_unstable` {#runtime-profiles}
 

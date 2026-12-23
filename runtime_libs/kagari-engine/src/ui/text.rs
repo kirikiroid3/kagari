@@ -7,10 +7,11 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use kagari_text::{FontId, Layout, LayoutMetrics, Paragraph, ParagraphStyle, RubyText, Span};
-use kagari_vm::{Adt, Text, Trap, Value, value_eq};
+use kagari_vm::{Text, Trap, Value, value_eq};
 
 use crate::anim::{color_premul_linear, decimal_f32};
 use crate::assets::AssetStore;
+use crate::values::{STD_ADTS, StdTy, StdTypes, decode_color, decode_offset};
 
 /// The layout cache is cleared when it holds more entries than this.
 const CACHE_LIMIT: usize = 1024;
@@ -103,6 +104,7 @@ struct LayoutKey {
 
 /// The system font and style, and the layout cache. The fonts live in the `AssetStore`.
 pub(crate) struct TextSystem {
+    std: Rc<StdTypes>,
     system: Option<(FontId, TextStyleSpec)>,
     cache: HashMap<LayoutKey, (Text, TextLayout)>,
 }
@@ -112,32 +114,7 @@ fn malformed(what: &str) -> Trap {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Positional decoding of std values
-
-fn adt<'v>(v: &'v Value, what: &str) -> Result<&'v Adt, Trap> {
-    match v {
-        Value::Adt(adt) => Ok(adt),
-        _ => Err(malformed(what)),
-    }
-}
-
-fn fields<'v>(v: &'v Value, what: &str, count: usize) -> Result<&'v [Value], Trap> {
-    let adt = adt(v, what)?;
-    if adt.fields.len() == count {
-        Ok(&adt.fields)
-    } else {
-        Err(malformed(what))
-    }
-}
-
-fn option(v: &Value) -> Result<Option<&Value>, Trap> {
-    let adt = adt(v, "std::Option")?;
-    match (adt.variant, adt.fields.as_slice()) {
-        (0, []) => Ok(None),
-        (1, [inner]) => Ok(Some(inner)),
-        _ => Err(malformed("std::Option")),
-    }
-}
+// Decoding of std values
 
 fn int(v: &Value, what: &str) -> Result<i128, Trap> {
     match v {
@@ -146,43 +123,37 @@ fn int(v: &Value, what: &str) -> Result<i128, Trap> {
     }
 }
 
-fn variant(v: &Value, what: &str) -> Result<u32, Trap> {
-    let adt = adt(v, what)?;
-    if adt.fields.is_empty() {
-        Ok(adt.variant)
+/// The variant of a fieldless enum `t`.
+fn variant(std: &StdTypes, v: &Value, t: StdTy) -> Result<u32, Trap> {
+    let (variant, fields) = std.variant(v, t)?;
+    if fields.is_empty() {
+        Ok(variant)
     } else {
-        Err(malformed(what))
+        Err(malformed(STD_ADTS[t as usize].path))
     }
 }
 
-fn color(v: &Value) -> Result<[f32; 4], Trap> {
-    let f = fields(v, "std::screen::Color", 4)?;
-    let mut c = [0u8; 4];
-    for (slot, field) in c.iter_mut().zip(f) {
-        *slot = u8::try_from(int(field, "std::screen::Color")?)
-            .map_err(|_| malformed("std::screen::Color"))?;
-    }
-    Ok(color_premul_linear(c))
+fn color(std: &StdTypes, v: &Value) -> Result<[f32; 4], Trap> {
+    Ok(color_premul_linear(decode_color(std, v)?))
 }
 
-fn outline(v: &Value) -> Result<(f32, [f32; 4]), Trap> {
-    let f = fields(v, "std::narrative::text::Outline", 2)?;
-    Ok((
-        int(&f[1], "std::narrative::text::Outline")? as f32,
-        color(&f[0])?,
-    ))
+fn outline(std: &StdTypes, v: &Value) -> Result<(f32, [f32; 4]), Trap> {
+    const WHAT: &str = "std::narrative::text::Outline";
+    let [c, width] = &*std.fields(v, StdTy::Outline)? else {
+        return Err(malformed(WHAT));
+    };
+    Ok((int(width, WHAT)? as f32, color(std, c)?))
 }
 
-fn shadow(v: &Value) -> Result<([f32; 2], f32, [f32; 4]), Trap> {
-    let f = fields(v, "std::narrative::text::Shadow", 3)?;
-    let offset = fields(&f[1], "std::screen::Offset", 2)?;
+fn shadow(std: &StdTypes, v: &Value) -> Result<([f32; 2], f32, [f32; 4]), Trap> {
+    const WHAT: &str = "std::narrative::text::Shadow";
+    let [c, offset, blur] = &*std.fields(v, StdTy::Shadow)? else {
+        return Err(malformed(WHAT));
+    };
     Ok((
-        [
-            int(&offset[0], "std::screen::Offset")? as f32,
-            int(&offset[1], "std::screen::Offset")? as f32,
-        ],
-        int(&f[2], "std::narrative::text::Shadow")? as f32,
-        color(&f[0])?,
+        decode_offset(std, offset)?.map(|px| px as f32),
+        int(blur, WHAT)? as f32,
+        color(std, c)?,
     ))
 }
 
@@ -216,32 +187,60 @@ struct Effect {
 }
 
 impl Effect {
-    fn decode(assets: &AssetStore, v: &Value) -> Result<Effect, Trap> {
+    fn decode(std: &StdTypes, assets: &AssetStore, v: &Value) -> Result<Effect, Trap> {
         const WHAT: &str = "std::narrative::text::TextEffect";
-        let f = fields(v, WHAT, 11)?;
+        let [
+            effect_color,
+            size,
+            weight,
+            italic,
+            font,
+            effect_outline,
+            effect_shadow,
+            emphasis,
+            _reveal,
+            _pause,
+            _mark,
+        ] = &*std.fields(v, StdTy::TextEffect)?
+        else {
+            return Err(malformed(WHAT));
+        };
         Ok(Effect {
-            color: option(&f[0])?.map(color).transpose()?,
-            size: option(&f[1])?
+            color: std
+                .option(effect_color)?
+                .map(|v| color(std, v))
+                .transpose()?,
+            size: std
+                .option(size)?
                 .map(|d| match d {
                     Value::Decimal(d) => Ok(decimal_f32(*d)),
                     _ => Err(malformed(WHAT)),
                 })
                 .transpose()?,
-            bold: option(&f[2])?
-                .map(|w| variant(w, "std::narrative::text::Weight").map(|w| w == 1))
+            bold: std
+                .option(weight)?
+                .map(|w| variant(std, w, StdTy::Weight).map(|w| w == 1))
                 .transpose()?,
-            italic: option(&f[3])?
+            italic: std
+                .option(italic)?
                 .map(|b| match b {
                     Value::Bool(b) => Ok(*b),
                     _ => Err(malformed(WHAT)),
                 })
                 .transpose()?,
-            font: option(&f[4])?.map(|v| font_of(assets, v)).transpose()?,
-            outline: option(&f[5])?.map(outline).transpose()?,
-            shadow: option(&f[6])?.map(shadow).transpose()?,
-            emphasis: option(&f[7])?
+            font: std.option(font)?.map(|v| font_of(assets, v)).transpose()?,
+            outline: std
+                .option(effect_outline)?
+                .map(|v| outline(std, v))
+                .transpose()?,
+            shadow: std
+                .option(effect_shadow)?
+                .map(|v| shadow(std, v))
+                .transpose()?,
+            emphasis: std
+                .option(emphasis)?
                 .map(|e| {
-                    variant(e, "std::narrative::text::Emphasis").map(|e| {
+                    variant(std, e, StdTy::Emphasis).map(|e| {
                         if e == 0 {
                             Emphasis::Styled
                         } else {
@@ -273,6 +272,7 @@ impl Effect {
 
 /// Builds the spans and rubies of a paragraph from a `Text` tree.
 struct Flatten<'a> {
+    std: &'a StdTypes,
     assets: &'a AssetStore,
     style: &'a TextStyleSpec,
     /// The font of spans whose style and effects name none.
@@ -292,7 +292,7 @@ impl Flatten<'_> {
             }
             Text::Concat(items) => items.iter().try_for_each(|item| self.walk(item, effect)),
             Text::Effect(pair) => {
-                let inner = Effect::decode(self.assets, &pair.1)?;
+                let inner = Effect::decode(self.std, self.assets, &pair.1)?;
                 self.walk(&pair.0, effect.and(inner))
             }
             Text::Ruby(pair) => self.ruby(&pair.0, effect, || RubyText::Group(plain(&pair.1))),
@@ -443,8 +443,9 @@ fn hash_value(v: &Value, h: &mut DefaultHasher) {
 }
 
 impl TextSystem {
-    pub fn new() -> TextSystem {
+    pub fn new(std: Rc<StdTypes>) -> TextSystem {
         TextSystem {
+            std,
             system: None,
             cache: HashMap::new(),
         }
@@ -463,10 +464,27 @@ impl TextSystem {
             .ok_or_else(|| Trap::host("no system text style before `main` returned"))
     }
 
-    /// Decodes a `TextStyle` (fields 0..=11).
+    /// Decodes a `TextStyle`.
     pub fn decode_style(&self, assets: &AssetStore, v: &Value) -> Result<TextStyleSpec, Trap> {
         const WHAT: &str = "std::narrative::text::TextStyle";
-        let f = fields(v, WHAT, 12)?;
+        let std = &*self.std;
+        let [
+            font,
+            size,
+            style_color,
+            line_height,
+            letter_spacing,
+            align,
+            style_outline,
+            style_shadow,
+            ruby_size,
+            emphasis,
+            hanging_indent,
+            vertical,
+        ] = &*std.fields(v, StdTy::TextStyle)?
+        else {
+            return Err(malformed(WHAT));
+        };
         let decimal = |v: &Value| match v {
             Value::Decimal(d) => Ok(decimal_f32(*d)),
             _ => Err(malformed(WHAT)),
@@ -475,37 +493,39 @@ impl TextSystem {
             Value::Bool(b) => Ok(*b),
             _ => Err(malformed(WHAT)),
         };
-        let align = match variant(&f[5], "std::narrative::text::TextAlign")? {
+        let align = match variant(std, align, StdTy::TextAlign)? {
             0 => TextAlign::Start,
             1 => TextAlign::Center,
             2 => TextAlign::End,
             _ => return Err(malformed("std::narrative::text::TextAlign")),
         };
-        let emphasis = match variant(&f[9], "std::narrative::text::EmphasisStyle")? {
+        let emphasis = match variant(std, emphasis, StdTy::EmphasisStyle)? {
             0 => EmphasisStyle::Dots,
             1 => EmphasisStyle::Bold,
             2 => EmphasisStyle::Italic,
             _ => return Err(malformed("std::narrative::text::EmphasisStyle")),
         };
         Ok(TextStyleSpec {
-            font: option(&f[0])?.map(|v| font_of(assets, v)).transpose()?,
-            size: Px::new(int(&f[1], WHAT)? as f32),
-            color: px4(color(&f[2])?),
-            line_height: Px::new(decimal(&f[3])?),
-            letter_spacing: Px::new(int(&f[4], WHAT)? as f32),
+            font: std.option(font)?.map(|v| font_of(assets, v)).transpose()?,
+            size: Px::new(int(size, WHAT)? as f32),
+            color: px4(color(std, style_color)?),
+            line_height: Px::new(decimal(line_height)?),
+            letter_spacing: Px::new(int(letter_spacing, WHAT)? as f32),
             align,
-            outline: option(&f[6])?
-                .map(outline)
+            outline: std
+                .option(style_outline)?
+                .map(|v| outline(std, v))
                 .transpose()?
                 .map(|(w, c)| (Px::new(w), px4(c))),
-            shadow: option(&f[7])?
-                .map(shadow)
+            shadow: std
+                .option(style_shadow)?
+                .map(|v| shadow(std, v))
                 .transpose()?
                 .map(|(o, b, c)| (o.map(Px::new), Px::new(b), px4(c))),
-            ruby_size: Px::new(int(&f[8], WHAT)? as f32),
+            ruby_size: Px::new(int(ruby_size, WHAT)? as f32),
             emphasis,
-            hanging_indent: boolean(&f[10])?,
-            vertical: boolean(&f[11])?,
+            hanging_indent: boolean(hanging_indent)?,
+            vertical: boolean(vertical)?,
         })
     }
 
@@ -543,6 +563,7 @@ impl TextSystem {
         }
         let default_font = self.default_font(assets)?;
         let mut flatten = Flatten {
+            std: &self.std,
             assets,
             style,
             default_font,

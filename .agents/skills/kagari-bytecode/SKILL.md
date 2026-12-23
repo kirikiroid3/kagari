@@ -9,7 +9,7 @@ description: Load when changing core/kagari-bytecode (the .kagari format, opcode
 
 | Path | What |
 | ---- | ---- |
-| `core/kagari-bytecode/src/module.rs` | `Module`, tables, enum codes, `MAGIC` (`V000`), `NONE` |
+| `core/kagari-bytecode/src/module.rs` | `Module`, tables, enum codes, `MAGIC` (`V001`), `MAGIC_V000`, `NONE` |
 | `core/kagari-bytecode/src/instr.rs` | `Instr`, opcode/mnemonic/words/registers/range, encode/decode of one instruction |
 | `core/kagari-bytecode/src/{encode,decode,verify,disasm}.rs` | file encoding, decoding (`DecodeError`), verifier (`VerifyErrorKind`), `kagari disasm` |
 | `runtime_libs/kagari-vm/src/` | `Program::load`, `Vm`, `exec/` loop, `refs`, `int`/`ops`, `story` (fiber), `rng`, `host` (`Host` trait), `trap`, `hook` (debugger instruction hook; introspection never changes what a run computes) |
@@ -35,12 +35,14 @@ description: Load when changing core/kagari-bytecode (the .kagari format, opcode
   == m`.
 - **Sections.** Strictly ascending ids; `0x01..=0x7F` critical (unknown = reject, all ten
   required), `0x80..` ancillary (unknown = skip). Optional new data goes in an ancillary section.
-- **Version.** The magic's last 4 bytes (`V000`) change only on a breaking change once the format
-  is declared stable; pre-1.0 in-place changes must update encoder, decoder, verifier, VM,
-  emitter, tests and docs together. Same rule for `ARCHKAGARI\0\0V000` / `SAVEKAGARI\0\0V000`.
+- **Version.** `encode` writes `V001`; `decode` also reads the frozen `V000`. Neither changes in
+  place: a file built by a release keeps loading. Std changes never need a new version (import
+  revisions, types matched by name, features: `docs/dev/src/std/builtins.md`, "Compatibility").
+  `ARCHKAGARI\0\0V000` / `SAVEKAGARI\0\0V000` have released files too.
 - **Decoder vs verifier.** Decoder: container and record encoding only, never panics. Verifier:
   indices, constants order, `main`/entry, register ranges, fall-through, arity, kind rules
-  (`FnKind::may_call`), STEP/RAND scene-only, REFSTAT story-only. Keep checks in their layer.
+  (`FnKind::may_call`), STEP/RAND scene-only, REFSTAT story-only, HASIMP `fn`-only. Keep
+  checks in their layer. The engine, not the VM, checks imports, std types and features.
 - **Verifier soundness.** Anything the VM treats as `fault()` must be excluded by `verify`. Value
   types stay dynamic (tagged values, no raw memory); do not add static type checks to `verify`.
 - **No panics anywhere.** These crates `#![deny(clippy::unwrap_used, clippy::panic,

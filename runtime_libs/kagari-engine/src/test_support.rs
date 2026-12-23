@@ -30,10 +30,11 @@ pub(crate) const FAKE_VIDEO: VideoInfo = VideoInfo {
 pub(crate) const STD_TYPES: &str = include_str!("../tests/fixtures/std_types/main.kix");
 
 /// The empty asset files every fixture compiles with.
-const ASSETS: [&str; 13] = [
+const ASSETS: [&str; 14] = [
     "font.ttf",
     "a.png",
     "a.ogg",
+    "b.ogg",
     "v.ogg",
     "m.webm",
     "n.webm",
@@ -180,7 +181,7 @@ pub(crate) fn bound_engine(source: &str) -> (Vm, EngineState) {
 
 fn state_for(program: Rc<Program>, bindings: Bindings) -> (Vm, EngineState) {
     let mut vm = Vm::new(program.clone());
-    let state = EngineState::new(&mut vm, program, bindings);
+    let state = EngineState::new(&mut vm, program, bindings).unwrap();
     (vm, state)
 }
 
@@ -191,13 +192,17 @@ impl Host for TestHost<'_> {
     fn import(&mut self, vm: &mut Vm, import: ImportId, args: Vec<Value>) -> Result<Value, Trap> {
         let program = vm.program().clone();
         let path = program.string(program.module().imports[import.0 as usize].path);
-        if let Some(import) = ScreenImport::from_path(path) {
+        if let Some(import) = ScreenImport::find(path, 0) {
             return import.call(&mut self.0, vm, args);
         }
-        if let Some(import) = AudioImport::from_path(path) {
+        if let Some(import) = AudioImport::find(path, 0) {
             return import.call(&mut self.0, vm, args);
         }
         Err(Trap::host(format!("unexpected import `{path}`")))
+    }
+
+    fn has_import(&self, _import: ImportId) -> bool {
+        true
     }
 
     fn call_host_fn(

@@ -1,15 +1,17 @@
 # The `.kagari` Format
 
-A game compiles to one `.kagari` file. This chapter specifies format version `V000` byte by
+A game compiles to one `.kagari` file. This chapter specifies format version `V001` byte by
 byte: the container, the tables, the instruction set, the load-time verifier and the story PRNG.
-The Reference only says "the `.kagari` file"; everything below is internal.
+The decoder also reads the frozen [`V000`](#v000), which Kagari 0.1 to 0.4 wrote. The Reference
+only says "the `.kagari` file"; everything below is internal.
 
 Where in the code:
 
 - `core/kagari-bytecode/src/module.rs`: the in-memory `Module`, one field per section, the id
-  newtypes, `MAGIC`, `NONE`, the enum codes (`FnKind`, `AssetKind`, `StaticKind`, `FnFlags`).
-- `core/kagari-bytecode/src/encode.rs`: `encode`, section ids (`mod id`).
-- `core/kagari-bytecode/src/decode.rs`: `decode` and `DecodeError`.
+  newtypes, `MAGIC`, `MAGIC_V000`, `NONE`, the enum codes (`FnKind`, `AssetKind`, `StaticKind`,
+  `FnFlags`).
+- `core/kagari-bytecode/src/encode.rs`: `encode` (always `V001`), section ids (`mod id`).
+- `core/kagari-bytecode/src/decode.rs`: `decode` (both versions), `DecodeError`, `producer`.
 - `core/kagari-bytecode/src/instr.rs`: `Instr`, opcodes, mnemonics, word counts, per-instruction
   encode/decode.
 - `core/kagari-bytecode/src/verify.rs`: `verify`, `verify_code` and `VerifyErrorKind`.
@@ -52,17 +54,18 @@ Bytes `0..16` are the magic:
 | 0 | 4 | `00 00 00 00` | zero bytes |
 | 4 | 6 | `4B 41 47 41 52 49` | ASCII `KAGARI` |
 | 10 | 2 | `00 00` | zero bytes |
-| 12 | 4 | `56 30 30 30` | ASCII `V000`: `V` and three decimal digits |
+| 12 | 4 | `56 30 30 31` | ASCII `V001`: `V` and three decimal digits |
 
-`MAGIC = *b"\0\0\0\0KAGARI\0\0V000"`. The decoder first compares bytes `0..12`: a mismatch is
-`BadMagic`. If those match but bytes `12..16` differ, the error is `UnsupportedVersion`, so an
-old loader reports a newer file as "unsupported version" rather than "not a `.kagari` file".
+`MAGIC = *b"\0\0\0\0KAGARI\0\0V001"`. The decoder first compares bytes `0..12`: a mismatch is
+`BadMagic`. If those match but bytes `12..16` are neither `V001` nor `V000`, the error is
+`UnsupportedVersion`, so an old loader reports a newer file as "unsupported version" rather than
+"not a `.kagari` file".
 
 ## Layout
 
 <!-- diagram: formats-kagari-layout (mermaid-ish)
 flowchart LR
-  magic["magic 16 B V000"] ==> s01["0x01 Strings"] ==> s02["0x02 Features"] ==> s0308["0x03..0x08 Types IntTypes Imports Assets Constants Statics"] ==> s09["0x09 Functions"] ==> s0a["0x0A Options"] ==> s80["0x80 Debug (ancillary, optional)"]
+  magic["magic 16 B V001"] ==> s01["0x01 Strings"] ==> s02["0x02 Features"] ==> s0308["0x03..0x08 Types IntTypes Imports Assets Constants Statics"] ==> s09["0x09 Functions"] ==> s0a["0x0A Options"] ==> s80["0x80 Debug (ancillary, optional)"]
   subgraph section["every section"]
     id["id u16 +0"] ==> flags["flags u16 +2 = 0"] ==> rsv["reserved u32 +4 = 0"] ==> len["len u64 +8"] ==> payload["payload +16, len bytes"] ==> pad["zero pad to 8"]
   end
@@ -77,7 +80,7 @@ Sections follow at offset 16. Each section is a 16-byte header, the payload, the
 | Offset | Size | Field | Meaning |
 | -----: | ---: | ----- | ------- |
 | 0 | 2 | `id` | section id |
-| 2 | 2 | `flags` | must be 0 in `V000` |
+| 2 | 2 | `flags` | must be 0 |
 | 4 | 4 | `reserved` | must be 0 |
 | 8 | 8 | `len` | exact payload length, without padding |
 | 16 | `len` | payload | the section's records |
@@ -87,7 +90,7 @@ Rules the decoder enforces:
 
 - Section ids are **strictly ascending**; each appears at most once (`SectionOrder`).
 - Ids `0x0001..=0x007F` are **critical**. An unknown critical id is
-  `UnknownCriticalSection`. Every critical section of `V000` is required
+  `UnknownCriticalSection`. Every critical section in the table below is required
   (`MissingSection`).
 - Ids `0x0080..` are **ancillary**. An unknown ancillary section is skipped and dropped.
 - A payload longer than its records, or bytes after the last section, is `TrailingBytes`.
@@ -105,9 +108,10 @@ Rules the decoder enforces:
 | `0x09` | Functions | yes |
 | `0x0A` | Options | yes |
 | `0x80` | Debug | no (ancillary) |
+| `0x81` | Producer | no (ancillary) |
 
-The encoder writes all ten critical sections, even when a table is empty, and Debug only when
-`Module::debug` is set.
+The encoder writes all ten critical sections, even when a table is empty, and Debug and Producer
+only when `Module::debug` and `Module::producer` are set.
 
 ## Sections
 
@@ -120,10 +124,12 @@ file paths) is an index into this table.
 ### Features (`0x02`)
 
 `count: u64`, then per feature (8 bytes): `name: u32` (string), `flags: u32` (`0` or `1`; bit 0
-= required; any other value is `BadTag`). A feature names an engine extension the module uses.
-A loader that lacks a *required* feature refuses the module. The current VM supports none:
-`Program::load` rejects any required feature with `LoadError::RequiredFeature`. The compiler
-emits no features yet.
+= required; any other value is `BadTag`). A feature names an engine behaviour that belongs to no
+single import and changed after 0.4.0, such as a line-breaking rule. A module that requires it
+was built for the new behaviour; one that does not name it gets the old. An engine that lacks a
+*required* feature refuses the module at boot. The compiler requires every name in
+`kagari_std::FEATURES`, which is empty so far
+([Compatibility](../std/builtins.md#compatibility)).
 
 ### Types (`0x03`)
 
@@ -139,9 +145,10 @@ emits no features yet.
 | per variant: field names | `fields × u32` | string, or `NONE` for a positional field |
 | per variant: pad | | to 8 bytes |
 
-Field and variant order is the declaration order in source; the engine depends on it for std
-types (see [Builtins and the Host ABI](../std/builtins.md)). Generic ADTs are monomorphized:
-every instantiation the program needs is its own entry, interned on first use.
+Field and variant order is the declaration order in source. The engine matches the std types
+**by name** at boot and converts the values of a type whose layout differs from its own (see
+[Compatibility](../std/builtins.md#compatibility)). Generic ADTs are monomorphized: every
+instantiation the program needs is its own entry, interned on first use.
 
 ### IntTypes (`0x04`)
 
@@ -152,8 +159,21 @@ Rust integer type and every `Int<lo, hi>` used by an integer instruction gets on
 
 ### Imports (`0x05`)
 
-`count: u64`, then per import (8 bytes): `path: u32` (string), `kind: u16`, `params: u16`.
+`count: u64`, then per import (16 bytes):
 
+| Offset | Size | Field | Meaning |
+| -----: | ---: | ----- | ------- |
+| 0 | 4 | `path` | string |
+| 4 | 2 | `rev` | revision of the builtin's behaviour, from 0 |
+| 6 | 2 | `params` | parameter count |
+| 8 | 1 | `kind` | function kind code |
+| 9 | 1 | `flags` | `1` = optional; any other bit is `BadTag` |
+| 10 | 6 | reserved | = 0 |
+
+- `(path, rev)` names one behaviour for good. An engine without that pair, or with another kind
+  or parameter count for it, refuses the module at boot, unless the import is *optional*:
+  then HASIMP says it is missing and calling it panics. The compiler emits the current revision
+  (`kagari_std::revision`) and no optional imports yet.
 - `path` is the std path of a `#[builtin]` function that has no intrinsic, such as
   `std::narrative::Meta::write` or `std::screen::Entity::position` (type path, then method name,
   generic arguments dropped).
@@ -266,6 +286,28 @@ source file, ascending by word. The verifier requires one record per function
 (`DebugFunctions`) and `file` in range. The runtime prints locations as `file@offset`, since it
 has no sources.
 
+### Producer (`0x81`, ancillary)
+
+The version of the Kagari toolchain that wrote the file, as UTF-8 (the whole payload). It never
+changes what the module means. The engine names it in the error about a module it refuses
+(`… (built with Kagari 0.6.0; this runtime is 0.5.0)`). `kagari_bytecode::producer` reads it
+without decoding the rest, also from a file of an unknown version, so the frame of a section and
+this section stay as they are in every version.
+
+## `V000` {#v000}
+
+The format of the releases before `V001`. It is **frozen**: the decoder keeps reading it, nothing
+writes it, and its meaning is what 0.4.0 did. It differs in one record:
+
+| Import, 8 bytes | Read as |
+| --------------- | ------- |
+| `path: u32`, `kind: u16`, `params: u16` | `rev` 0, not optional |
+
+Everything after the decoder sees one `Module`. A file of 0.1.0 cannot be told apart from a later
+`V000` file, so it gets the behaviour of 0.4.0 where 0.2.0 changed it (the covering background of
+`Screen::empty`). `runtime_libs/kagari-engine/tests/fixtures/releases/` holds files the released
+toolchains built, and `src/tests/compat.rs` plays them.
+
 ## Values and references {#values}
 
 The format is untyped at the instruction level: registers hold tagged values and every
@@ -322,7 +364,7 @@ function. The decoder maps it to an instruction index; a target inside a 2-word 
 
 Generated from `core/kagari-bytecode/src/instr.rs` (`Instr::opcode`, `Instr::mnemonic`,
 `Instr::words`, the variant doc comments); semantics from `runtime_libs/kagari-vm/src/exec/`.
-75 opcodes. Gaps in the numbering are unassigned, except `0x70`: it is **retired** (the former
+77 opcodes. Gaps in the numbering are unassigned, except `0x70`: it is **retired** (the former
 1-word STEP without a step id), the decoder rejects it as an unknown opcode, and it is never
 reused.
 
@@ -379,6 +421,7 @@ reused.
 | `0x61` | CALLIMP | 2 | a=dst, b=first arg, c=argc, x=import | Host call `Host::import`; raw args. |
 | `0x62` | CALLVAL | 2 | a=dst, b, c, x=callee reg (bits 0–15) \| kind (bits 16–23) | Call a `Func`, `Closure` or `HostFn`; kind and arity checked at run time; bits 24–63 zero. |
 | `0x63` | CLOSURE | 2 | a=dst, b=first capture, c=count, x=function | Captures are copied by value from raw registers. |
+| `0x64` | HASIMP | 2 | a=dst, x=import | Bool: whether the engine provides the import (`Host::has_import`); always true for one that is not optional. `fn` only. |
 | `0x71` | RAND | 2 | a=dst, x=index (bits 0–31) \| domain (bits 32–63: 0 enum, 1 int) | Uniform PRNG draw. Scenes only. |
 | `0x72` | STEP | 2 | a=dst, b=step record, x=step id (`u32`; bits 32–63 zero) | Suspend the story fiber; `a` receives the step result on resume. `x` is the step's source-order ordinal in its function (see [MIR](../compiler/mir.md#step-ids)); the VM reports it, never relies on it. Scenes only. |
 | `0x80` | TUPLE | 1 | a=dst, b=first, c=count | Raw elements; count 0 is unit. |
@@ -465,7 +508,9 @@ requirement (used by the compiler for programs without `main`).
    | scene | scene, instant, `const fn` |
 
    STEP and RAND appear only in scenes. REFSTAT appears only in scenes and instant procedures,
-   and only on a story-variable static.
+   and only on a story-variable static. HASIMP appears only in a `fn`: if the story or a
+   `const fn` could see what the runtime supports, a save could replay differently on another
+   runtime, and the compile-time analysis would not hold.
 7. **Types of type operands.** RAND's enum is an enum with at least one variant, all
    fieldless; RAND's int type exists. ISVAR's and ADT's variant exists. VECGET's type exists.
 
@@ -534,10 +579,14 @@ reproduces every draw.
 
 ## Compatibility {#compatibility}
 
-**Decision.** One version tag in the magic, critical/ancillary section ids, and frozen opcodes.
+**Decision.** One version tag in the magic, critical/ancillary section ids, frozen opcodes, and a
+versioned std ABI inside the file: import revisions, std types matched by name, features.
 
 **Why.** A runtime ships separately from games; it must either run a file exactly or refuse it
-with a clear error. Optional data (debug info, future metadata) must not force a version bump.
+with a clear error. Std must still be able to add items and change behaviour in a minor release,
+so what can change carries its own version and the file version does not have to move. Asking the
+runtime what it supports (HASIMP) cannot replace that: a game cannot ask about changes made
+after it was built.
 
 **Consequences.**
 
@@ -545,13 +594,14 @@ with a clear error. Optional data (debug info, future metadata) must not force a
   is never repurposed or given a different operand layout.
 - New optional data goes in ancillary sections (`0x80..`), which older loaders skip.
 - A new required table is a new critical section, which older loaders reject by design.
-- Engine extensions a module requires are named in Features with the required flag.
-- The version `V000` changes only on a breaking change, once the format is declared stable.
-  Until then (pre-1.0) the format may still change in place; every such change must update this
-  chapter, the tests in `core/kagari-bytecode/src/tests.rs`, the VM and the emitter together.
-  Example: STEP gained its step id operand as a new opcode, `0x72`, and the old 1-word `0x70`
-  was retired, not repurposed. Files built before must be rebuilt (an old runtime rejects
-  `0x72`, a new one rejects `0x70`); the magic stays `V000`.
+- How std changes without breaking built games: [Compatibility](../std/builtins.md#compatibility).
+- Neither version changes in place. A new version is only for a change that none of the ways
+  above can express, and the decoder keeps reading the old ones. `V001` exists because the
+  runtimes of `V000` ignore the field names of std types: they would misread a file with a
+  changed std type, and the new version makes them refuse it.
+- HASIMP cannot guard an opcode: the whole file is decoded before anything runs.
+- STEP gained its step id operand as a new opcode, `0x72`, and the old 1-word `0x70` was retired,
+  not repurposed. That was before 0.1.0, so no release wrote `0x70`.
 - Why the step id is an operand, not a table in Functions or in the Debug section: read flags
   need it in release builds, so it cannot be ancillary debug data; an operand keeps the id with
   its instruction (no parallel table indexed by code order to keep consistent), the VM reads it
@@ -579,5 +629,6 @@ with a clear error. Optional data (debug info, future metadata) must not force a
   the `full()` test module so `full_module_uses_every_opcode_and_tag` covers it; the emitter;
   regenerate the [opcode table](#opcode-table).
 - New section or constant tag: encoder, decoder, verifier, `full()` test module, VM loader,
-  this chapter.
+  this chapter. An older `V001` runtime refuses a file with a new critical section, tag or enum
+  code, so emit it only for a module that needs it.
 - Load the `kagari-bytecode` skill (`.agents/skills/kagari-bytecode/SKILL.md`).

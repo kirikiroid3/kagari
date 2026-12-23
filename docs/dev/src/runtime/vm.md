@@ -51,17 +51,17 @@ rule through `HostObj::make_mut`.
 
 1. `decode`, then `verify` (both from `kagari-bytecode`); failures are `LoadError::Decode` /
    `LoadError::Verify`.
-2. Refuse any feature with the required flag (`LoadError::RequiredFeature`): this VM implements
-   no optional features.
-3. Build every constant as a `Value` in index order (children are clones of earlier entries).
+2. Build every constant as a `Value` in index order (children are clones of earlier entries).
    A Rat with `den == 0` or a text constant with non-Text parts is `LoadError::BadConstant`.
-4. Precompute: function and type indexes by path (`find_function`, `find_type`; the lowest id
+3. Precompute: function and type indexes by path (`find_function`, `find_type`; the lowest id
    wins on duplicates), the `main` function, per function the `(instruction, byte offset)` debug
    pairs, and `std::Option`'s type id with a cached `None` (for VECGET). Unit, the empty array,
    the empty Vec and the empty path are shared values.
 
-The engine boots by `Program::load`, binding every import to an engine implementation (an
-unknown import path fails the boot with `BootError::UnsupportedImport`), then running `main`.
+The engine boots by `Program::load`, checking the required features, binding every import to an
+engine implementation and matching the std types (what it lacks fails the boot with
+`BootError::Unsupported`, see [Compatibility](../std/builtins.md#compatibility)), then running
+`main`.
 
 ## Values, cells and references
 
@@ -246,6 +246,7 @@ so normal story runs are short.
 ```rust
 pub trait Host {
     fn import(&mut self, vm: &mut Vm, import: ImportId, args: Vec<Value>) -> Result<Value, Trap>;
+    fn has_import(&self, import: ImportId) -> bool;
     fn call_host_fn(&mut self, vm: &mut Vm, f: &HostFn, args: Vec<Value>) -> Result<Value, Trap>;
 }
 ```
@@ -253,8 +254,9 @@ pub trait Host {
 - CALLIMP calls `Host::import` with the import id and the **raw** argument registers: a
   reference argument (`&self`, `&mut Screen`) arrives as a `Value::Ref`; the import reads it
   with `Vm::load` or edits through `Vm::with_mut`. The engine binds each `ImportId` to an
-  implementation once at boot by the import's path (see
+  implementation once at boot by the import's path and revision (see
   [Builtins and the Host ABI](../std/builtins.md)).
+- HASIMP calls `Host::has_import`: `false` only for an optional import the engine lacks.
 - `Value::Host(HostObj)` carries an engine object (`Screen`, `Element`, `Narrative`, …).
   `HostObject` provides `clone_object` (deep copy for copy-on-write), `type_name` (for traps),
   `eq_object` (structural equality for EQ; `None` means not comparable, which panics) and
